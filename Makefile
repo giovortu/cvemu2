@@ -15,7 +15,7 @@ CFLAGS = -w -g -O2 -I.
 
 OBJ  = video/tms9918.o mem/cvmemory.o cpu/cpu6502.o pia/6821pia.o \
        video/drv9918.o font/font.o main.o audio/sn76496.o \
-       menu/menu.o savestate/savestate.o keyboard/keyboard.o
+       menu/menu.o savestate/savestate.o keyboard/keyboard.o touch/touch_controls.o
 
 .PHONY: all clean install
 

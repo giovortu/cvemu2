@@ -41,6 +41,7 @@
 #include "menu/menu.h"
 #include "savestate/savestate.h"
 #include "keyboard/keyboard.h"
+#include "touch/touch_controls.h"
 
 // ==========================================
 // --- TUNING PARAMETERS ---
@@ -68,12 +69,23 @@ const int EMU_PSG_BASE_CLOCK = 3546667;
 #include <windows.h>
 #endif
 
+#ifdef __ANDROID__
+#include <unistd.h>
+#endif
+
 //****************
 //*     Main     *
 //****************
 
 int main(int argc, char *argv[])
 {
+#ifdef __ANDROID__
+  const char *androidStorage = SDL_AndroidGetExternalStoragePath();
+  if (androidStorage && *androidStorage)
+  {
+    chdir(androidStorage);
+  }
+#endif
 
   //******************************
   // Check sui parametri da linea
@@ -96,6 +108,12 @@ int main(int argc, char *argv[])
   InitAudio();
 
   InitMenu();
+
+#ifdef __ANDROID__
+  TouchControls_Init((androidStorage && *androidStorage) ? androidStorage : ".");
+#else
+  TouchControls_Init(".");
+#endif
 
   // No ROM was given on the command line: RomName is still empty, so we
   // skip loading it here and instead show the ROM selection menu once the
@@ -131,8 +149,10 @@ int main(int argc, char *argv[])
     // Nessuna rom sulla linea di comando: mostro subito il
     // menu di selezione rom per permettere l'hot-load.
     //******************************************************
+    TouchControls_SetSuppressed(true);
     RenderScreen(); // Ensure CvScreen exists before drawing menu overlays.
     LoadRom();
+    TouchControls_SetSuppressed(false);
     if (!done && RomName[0] == '\0')
       done = true; // User closed the ROM browser without picking one.
   }
@@ -362,6 +382,9 @@ void SetupScreen()
   CvRect.y = (VIDEO_HEIGHT / 2) - (CvRect.h / 2);
   SDL_FillRect(WindowSurface, &CvRect, color);
 
+  if (!sMenu && !Paused)
+    TouchControls_Render(RealWindowSurface);
+
   SDL_UpdateWindowSurface(Screen);
   // Fine inizializzazione video
 }
@@ -504,8 +527,26 @@ void RenderScreen(void)
 //*******************************************
 void PresentScreen(void)
 {
-  if (!WindowSurface || !RealWindowSurface)
+  if (!WindowSurface || !Screen)
     return;
+
+  RealWindowSurface = SDL_GetWindowSurface(Screen);
+  if (!RealWindowSurface)
+    return;
+
+#ifdef __ANDROID__
+  {
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(Screen, &ww, &wh);
+    if (ww > 0 && wh > 0 && (RealWindowSurface->w != ww || RealWindowSurface->h != wh))
+    {
+      SDL_DestroyWindowSurface(Screen);
+      RealWindowSurface = SDL_GetWindowSurface(Screen);
+      if (!RealWindowSurface)
+        return;
+    }
+  }
+#endif
 
   if (RealWindowSurface->w == WindowSurface->w &&
       RealWindowSurface->h == WindowSurface->h)
@@ -541,6 +582,9 @@ void PresentScreen(void)
                  SDL_MapRGB(RealWindowSurface->format, 0, 0, 0));
     SDL_BlitScaled(WindowSurface, NULL, RealWindowSurface, &dest);
   }
+
+  if (!sMenu && !Paused)
+    TouchControls_Render(RealWindowSurface);
 
   SDL_UpdateWindowSurface(Screen);
 }
@@ -699,6 +743,7 @@ void CheckEvents(void)
       switch (KeySymbol)
       {
       case SDLK_ESCAPE:
+      case SDLK_AC_BACK:
         done = true;
         break;
 
@@ -728,6 +773,12 @@ void CheckEvents(void)
 
     case SDL_KEYUP:
       CheckCvKeysUp(KeySymbol);
+      break;
+
+    case SDL_FINGERDOWN:
+    case SDL_FINGERMOTION:
+    case SDL_FINGERUP:
+      TouchControls_HandleEvent(event);
       break;
 
     case SDL_WINDOWEVENT:

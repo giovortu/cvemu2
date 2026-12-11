@@ -50,6 +50,7 @@
 #include "../savestate/savestate.h"
 #include "../mem/cvmemory.h"
 #include "../cpu/cpu6502.h"
+#include "../touch/touch_controls.h"
 
 extern char RomName[255];
 extern char BiosName[255];
@@ -62,7 +63,54 @@ extern BYTE *cvMemory;
 // func   : Funzione da richiamare
 //******************************************************
 
-#define MENU_ITEMS 6
+#define MENU_ITEMS 9
+
+static void MenuToggleKeyboard(void)
+{
+  TouchControls_SetKeyboardVisible(!TouchControls_IsKeyboardVisible());
+}
+
+static void MenuToggleTouch(void)
+{
+  TouchControls_SetEnabled(!TouchControls_IsEnabled());
+}
+
+static void MenuResetEmu(void)
+{
+  reset6502();
+}
+
+static bool menuMapWindowToVirtual(int px, int py, int winW, int winH, int &vx, int &vy)
+{
+  if (winW <= 0 || winH <= 0)
+    return false;
+
+  int destX = 0, destY = 0, destW = winW, destH = winH;
+  if (winW != VIDEO_WIDTH || winH != VIDEO_HEIGHT)
+  {
+    if (winW * 3 > winH * 4)
+    {
+      destH = winH;
+      destW = winH * 4 / 3;
+      destX = (winW - destW) / 2;
+      destY = 0;
+    }
+    else
+    {
+      destW = winW;
+      destH = winW * 3 / 4;
+      destX = 0;
+      destY = (winH - destH) / 2;
+    }
+  }
+
+  if (destW <= 0 || destH <= 0)
+    return false;
+
+  vx = (px - destX) * VIDEO_WIDTH / destW;
+  vy = (py - destY) * VIDEO_HEIGHT / destH;
+  return true;
+}
 
 struct
 {
@@ -73,11 +121,14 @@ struct
 } MenuItems[MENU_ITEMS] =
     {
         {"LOAD ROM", LoadRom},
-        {"-----------", NULL},
         {"SAVE STATE", SaveState},
         {"LOAD STATE", LoadState},
-        {"-----------", NULL},
-        {"SNAPSHOT", Snapshot}};
+        {"SNAPSHOT", Snapshot},
+        {"TOUCH LAYOUT", TouchControls_RunLayoutEditor},
+        {"TOGGLE KBD", MenuToggleKeyboard},
+        {"TOUCH CTRL", MenuToggleTouch},
+        {"RESET EMU", MenuResetEmu},
+        {"RESUME", NULL}};
 
 //******************************************************
 // Inizializzazione del Menu
@@ -191,6 +242,7 @@ void ShowMenu(void)
           // Uscita dal menu
           case SDLK_TAB:
           case SDLK_ESCAPE:
+          case SDLK_AC_BACK:
             sMenu = false;
             break;
 
@@ -216,6 +268,39 @@ void ShowMenu(void)
           default:
             break;
           }
+          break;
+
+        case SDL_FINGERDOWN:
+        case SDL_MOUSEBUTTONDOWN:
+          if (event.type == SDL_FINGERDOWN ||
+              (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT))
+          {
+            int rw = 0, rh = 0;
+            SDL_GetWindowSize(Screen, &rw, &rh);
+            int px = (event.type == SDL_FINGERDOWN) ? static_cast<int>(event.tfinger.x * rw) : event.button.x;
+            int py = (event.type == SDL_FINGERDOWN) ? static_cast<int>(event.tfinger.y * rh) : event.button.y;
+            int vx = 0, vy = 0;
+            if (menuMapWindowToVirtual(px, py, rw, rh, vx, vy))
+            {
+              if (vx >= MenuRect.x && vx < (MenuRect.x + MenuRect.w) &&
+                  vy >= MenuRect.y && vy < (MenuRect.y + MenuRect.h))
+              {
+                int relY = vy - (MenuRect.y + 30);
+                if (relY >= 0 && relY < MENU_ITEMS * 10)
+                {
+                  Selected = relY / 10;
+                  if (MenuItems[Selected].func != NULL)
+                    MenuItems[Selected].func();
+                  sMenu = false;
+                }
+              }
+              else
+              {
+                sMenu = false;
+              }
+            }
+          }
+          break;
         }
       }
 
@@ -448,16 +533,54 @@ bool scanRomDirectory(const std::string &romsRoot, const std::string &subDir, st
   return true;
 }
 
+bool mapWindowToVirtual(int px, int py, int winW, int winH, int &vx, int &vy)
+{
+  if (winW <= 0 || winH <= 0)
+    return false;
+
+  int destX = 0, destY = 0, destW = winW, destH = winH;
+  if (winW != VIDEO_WIDTH || winH != VIDEO_HEIGHT)
+  {
+    if (winW * 3 > winH * 4)
+    {
+      destH = winH;
+      destW = winH * 4 / 3;
+      destX = (winW - destW) / 2;
+      destY = 0;
+    }
+    else
+    {
+      destW = winW;
+      destH = winW * 3 / 4;
+      destX = 0;
+      destY = (winH - destH) / 2;
+    }
+  }
+
+  if (destW <= 0 || destH <= 0)
+    return false;
+
+  vx = (px - destX) * VIDEO_WIDTH / destW;
+  vy = (py - destY) * VIDEO_HEIGHT / destH;
+  return true;
+}
+
 } // namespace
 
 void LoadRom(void)
 {
+  TouchControls_SetSuppressed(true);
   static std::string lastSubDir;
 
   // Get executable path to resolve root directory
   char exePath[1024] = {0};
   char rootDir[1024] = ".";
-  #ifdef WINDOWS
+  #ifdef __ANDROID__
+    const char *androidStorage = SDL_AndroidGetExternalStoragePath();
+    if (androidStorage && *androidStorage) {
+      snprintf(rootDir, sizeof(rootDir), "%s", androidStorage);
+    }
+  #elif defined(WINDOWS)
     GetModuleFileName(NULL, exePath, sizeof(exePath));
   #else
     ssize_t len = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
@@ -503,14 +626,15 @@ void LoadRom(void)
     drawString(WindowSurface, font, 20, 118, "Check folder...");
     PresentScreen();
     bool keyPressed = false;
-    while (!keyPressed && !done) {
+      while (!keyPressed && !done) {
       SDL_Event ev;
       while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) done = true;
-        else if (ev.type == SDL_KEYDOWN) keyPressed = true;
+        else if (ev.type == SDL_KEYDOWN || ev.type == SDL_FINGERDOWN || ev.type == SDL_MOUSEBUTTONDOWN) keyPressed = true;
       }
       SDL_Delay(16);
     }
+    TouchControls_SetSuppressed(false);
     return;
   }
 
@@ -557,6 +681,35 @@ void LoadRom(void)
       scrollOffset = 0;
     }
   };
+
+  auto activateEntry = [&](int idx) {
+    int count = static_cast<int>(entries.size());
+    if (idx < 0 || idx >= count)
+      return;
+    const RomBrowserEntry &entry = entries[idx];
+    if (entry.isParent)
+    {
+      navigateUp();
+    }
+    else if (entry.isDir)
+    {
+      enterDirectory(entry.name);
+    }
+    else
+    {
+      selectedRomPath = buildDirPath(romsRoot, currentSubDir) + "/" + entry.name;
+      lastSubDir = currentSubDir;
+      inputDone = true;
+    }
+  };
+
+  bool touchActive = false;
+  SDL_FingerID activeFinger = 0;
+  int touchStartVy = 0;
+  int touchLastVy = 0;
+  bool touchDragging = false;
+  int dragAccum = 0;
+  int touchDownIdx = -1;
 
   while (!inputDone && !inputCancel && !done)
   {
@@ -607,24 +760,7 @@ void LoadRom(void)
         {
           case SDLK_RETURN:
           case SDLK_KP_ENTER:
-            if (selected >= 0 && selected < count)
-            {
-              const RomBrowserEntry &entry = entries[selected];
-              if (entry.isParent)
-              {
-                navigateUp();
-              }
-              else if (entry.isDir)
-              {
-                enterDirectory(entry.name);
-              }
-              else
-              {
-                selectedRomPath = buildDirPath(romsRoot, currentSubDir) + "/" + entry.name;
-                lastSubDir = currentSubDir;
-                inputDone = true;
-              }
-            }
+            activateEntry(selected);
             break;
           case SDLK_RIGHT:
             if (selected >= 0 && selected < count &&
@@ -638,6 +774,7 @@ void LoadRom(void)
             navigateUp();
             break;
           case SDLK_ESCAPE:
+          case SDLK_AC_BACK:
             inputCancel = true;
             break;
           case SDLK_UP:
@@ -667,6 +804,124 @@ void LoadRom(void)
             }
             break;
         }
+      }
+      else if (ev.type == SDL_FINGERDOWN)
+      {
+        int rw = 0, rh = 0;
+        SDL_GetWindowSize(Screen, &rw, &rh);
+        int px = static_cast<int>(ev.tfinger.x * rw);
+        int py = static_cast<int>(ev.tfinger.y * rh);
+        int vx = 0, vy = 0;
+        if (!touchActive && mapWindowToVirtual(px, py, rw, rh, vx, vy) &&
+            vx >= 12 && vx < 308 && vy >= 42 && vy < 198)
+        {
+          touchActive = true;
+          activeFinger = ev.tfinger.fingerId;
+          touchStartVy = vy;
+          touchLastVy = vy;
+          touchDragging = false;
+          dragAccum = 0;
+          touchDownIdx = -1;
+
+          if (vy >= 70 && vy < 70 + maxVisible * 12)
+          {
+            int row = (vy - 70) / 12;
+            int idx = scrollOffset + row;
+            if (idx >= 0 && idx < static_cast<int>(entries.size()))
+            {
+              selected = idx;
+              touchDownIdx = idx;
+            }
+          }
+        }
+      }
+      else if (ev.type == SDL_FINGERMOTION)
+      {
+        if (touchActive && ev.tfinger.fingerId == activeFinger)
+        {
+          int rw = 0, rh = 0;
+          SDL_GetWindowSize(Screen, &rw, &rh);
+          int px = static_cast<int>(ev.tfinger.x * rw);
+          int py = static_cast<int>(ev.tfinger.y * rh);
+          int vx = 0, vy = 0;
+          if (mapWindowToVirtual(px, py, rw, rh, vx, vy))
+          {
+            if (abs(vy - touchStartVy) > 5)
+              touchDragging = true;
+
+            dragAccum += (vy - touchLastVy);
+            touchLastVy = vy;
+
+            int maxScroll = static_cast<int>(entries.size()) - maxVisible;
+            if (maxScroll < 0) maxScroll = 0;
+
+            while (dragAccum <= -12)
+            {
+              dragAccum += 12;
+              if (scrollOffset < maxScroll)
+                scrollOffset++;
+            }
+            while (dragAccum >= 12)
+            {
+              dragAccum -= 12;
+              if (scrollOffset > 0)
+                scrollOffset--;
+            }
+          }
+        }
+      }
+      else if (ev.type == SDL_FINGERUP)
+      {
+        if (touchActive && ev.tfinger.fingerId == activeFinger)
+        {
+          touchActive = false;
+          if (!touchDragging && touchDownIdx >= 0)
+          {
+            int rw = 0, rh = 0;
+            SDL_GetWindowSize(Screen, &rw, &rh);
+            int px = static_cast<int>(ev.tfinger.x * rw);
+            int py = static_cast<int>(ev.tfinger.y * rh);
+            int vx = 0, vy = 0;
+            if (mapWindowToVirtual(px, py, rw, rh, vx, vy) &&
+                vx >= 12 && vx < 308 && vy >= 70 && vy < 70 + maxVisible * 12)
+            {
+              int row = (vy - 70) / 12;
+              int idx = scrollOffset + row;
+              if (idx == touchDownIdx)
+              {
+                activateEntry(idx);
+              }
+            }
+          }
+        }
+      }
+      else if (ev.type == SDL_MOUSEBUTTONDOWN)
+      {
+        if (ev.button.which != SDL_TOUCH_MOUSEID && ev.button.button == SDL_BUTTON_LEFT)
+        {
+          int rw = 0, rh = 0;
+          SDL_GetWindowSize(Screen, &rw, &rh);
+          int vx = 0, vy = 0;
+          if (mapWindowToVirtual(ev.button.x, ev.button.y, rw, rh, vx, vy) &&
+              vx >= 12 && vx < 308 && vy >= 70 && vy < 70 + maxVisible * 12)
+          {
+            int row = (vy - 70) / 12;
+            int idx = scrollOffset + row;
+            if (idx >= 0 && idx < static_cast<int>(entries.size()))
+            {
+              selected = idx;
+              activateEntry(idx);
+            }
+          }
+        }
+      }
+      else if (ev.type == SDL_MOUSEWHEEL)
+      {
+        int maxScroll = static_cast<int>(entries.size()) - maxVisible;
+        if (maxScroll < 0) maxScroll = 0;
+        scrollOffset -= ev.wheel.y;
+        if (scrollOffset < 0) scrollOffset = 0;
+        if (scrollOffset > maxScroll) scrollOffset = maxScroll;
       }
     }
     SDL_Delay(16);
@@ -699,10 +954,11 @@ void LoadRom(void)
         while (SDL_PollEvent(&ev))
         {
           if (ev.type == SDL_QUIT) done = true;
-          else if (ev.type == SDL_KEYDOWN) keyPressed = true;
+          else if (ev.type == SDL_KEYDOWN || ev.type == SDL_FINGERDOWN || ev.type == SDL_MOUSEBUTTONDOWN) keyPressed = true;
         }
         SDL_Delay(16);
       }
     }
   }
+  TouchControls_SetSuppressed(false);
 }

@@ -1,0 +1,73 @@
+{
+  "buildFiles": [
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/CMakeLists.txt",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/CMakeLists.txt",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/cmake/CheckCPUArchitecture.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/cmake/macros.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/cmake/sdlchecks.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/cmake/sdlfind.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/cmake/sdlplatform.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/cmake_uninstall.cmake.in",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/include/SDL_config.h.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/SDL/include/SDL_revision.h.cmake",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/jni/src/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/giovortu/Android/Sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/.cxx/Debug/4j2i3g22/armeabi-v7a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/giovortu/Android/Sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/.cxx/Debug/4j2i3g22/armeabi-v7a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "main::@145eef247bfb46b6828c": {
+      "artifactName": "main",
+      "abi": "armeabi-v7a",
+      "output": "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/build/intermediates/cxx/Debug/4j2i3g22/obj/armeabi-v7a/libmain.so",
+      "runtimeFiles": [
+        "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/build/intermediates/cxx/Debug/4j2i3g22/obj/armeabi-v7a/libSDL2.so"
+      ]
+    },
+    "SDL2main::@e7c329919722962a2ad4": {
+      "artifactName": "SDL2main",
+      "abi": "armeabi-v7a",
+      "output": "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/.cxx/Debug/4j2i3g22/armeabi-v7a/SDL/libSDL2main.a",
+      "runtimeFiles": []
+    },
+    "sdl_headers_copy::@e7c329919722962a2ad4": {
+      "artifactName": "sdl_headers_copy",
+      "abi": "armeabi-v7a",
+      "runtimeFiles": []
+    },
+    "uninstall::@e7c329919722962a2ad4": {
+      "artifactName": "uninstall",
+      "abi": "armeabi-v7a",
+      "runtimeFiles": []
+    },
+    "SDL2-static::@e7c329919722962a2ad4": {
+      "artifactName": "SDL2-static",
+      "abi": "armeabi-v7a",
+      "output": "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/.cxx/Debug/4j2i3g22/armeabi-v7a/SDL/libSDL2.a",
+      "runtimeFiles": []
+    },
+    "SDL2::@e7c329919722962a2ad4": {
+      "artifactName": "SDL2",
+      "abi": "armeabi-v7a",
+      "output": "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/build/intermediates/cxx/Debug/4j2i3g22/obj/armeabi-v7a/libSDL2.so",
+      "runtimeFiles": []
+    },
+    "SDL2_test::@e7c329919722962a2ad4": {
+      "artifactName": "SDL2_test",
+      "abi": "armeabi-v7a",
+      "output": "/home/giovortu/Documents/Projects/cvemu2_source-0.3.0-beta/android/app/.cxx/Debug/4j2i3g22/armeabi-v7a/SDL/libSDL2_test.a",
+      "runtimeFiles": []
+    }
+  }
+}

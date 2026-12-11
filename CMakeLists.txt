@@ -65,6 +65,7 @@ set(CREATIVEMU_SOURCES
     menu/menu.cpp
     pia/6821pia.cpp
     savestate/savestate.cpp
+    touch/touch_controls.cpp
     video/drv9918.cpp
     video/tms9918.cpp
 )
