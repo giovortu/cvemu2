@@ -39,7 +39,7 @@ struct ActiveFinger
   SDL_FingerID id = 0;
   TouchKind kind = TOUCH_NONE;
   int sdlKey = 0;
-  int joyMask = -1; // -1 = centered, 0..15 = 16-way CreatiVision direction
+  int joyMask = -1; // -1 = centered, 0..7 = 8-way CreatiVision direction
 };
 
 struct KeyDef
@@ -101,17 +101,15 @@ struct ControlGeometry
   SDL_Rect resetBtnRect = {0, 0, 0, 0};
 };
 
-// 16-direction CreatiVision joystick active-low bitmasks (bits 0..6).
-// Index 0 = Down (+90 deg), proceeding counterclockwise in 22.5-deg steps:
-//   0: D (1), 1: DDR (0+1), 2: DR (0+1+2), 3: RDR (0+2),
-//   4: R (2), 5: RUR (2+6), 6: UR (2+3+6), 7: UUR (3+6),
-//   8: U (3), 9: UUL (3+4), 10: UL (3+4+5), 11: LUL (4+5),
-//  12: L (5), 13: LDL (5+6), 14: DL (1+5+6), 15: DDL (1+6).
-static const int kJoy16LowBits[16] = {
-    0x02, 0x03, 0x07, 0x05,
-    0x04, 0x44, 0x4c, 0x48,
-    0x08, 0x18, 0x38, 0x30,
-    0x20, 0x60, 0x62, 0x42};
+// 8-direction CreatiVision joystick active-low bitmasks (bits 0..6).
+// Index 0 = Down (+90 deg), proceeding counterclockwise in 45-deg steps:
+//   0: D  (1)     = 0x02,  1: DR (0+1+2) = 0x07,
+//   2: R  (2)     = 0x04,  3: UR (2+3+6) = 0x4c,
+//   4: U  (3)     = 0x08,  5: UL (3+4+5) = 0x38,
+//   6: L  (5)     = 0x20,  7: DL (1+5+6) = 0x62.
+static const int kJoy8LowBits[8] = {
+    0x02, 0x07, 0x04, 0x4c,
+    0x08, 0x38, 0x20, 0x62};
 
 constexpr int kMaxFingers = 10;
 ActiveFinger g_fingers[kMaxFingers];
@@ -123,7 +121,7 @@ SDL_Surface *g_leftKbdBmp = nullptr;
 bool g_inLayoutEditor = false;
 bool g_suppressed = false;
 int g_appliedJoyLowBits = 0;
-int g_activeJoyDir = -1; // -1 = centered, 0..15 = 16-way direction
+int g_activeJoyDir = -1; // -1 = centered, 0..7 = 8-way direction
 float g_joyKnobDx = 0.0f;
 float g_joyKnobDy = 0.0f;
 
@@ -429,7 +427,7 @@ void applyCombinedJoyMask()
     if (g_fingers[i].active && g_fingers[i].kind == TOUCH_JOY && g_fingers[i].joyMask >= 0)
     {
       activeDir = g_fingers[i].joyMask;
-      combinedLowBits |= kJoy16LowBits[activeDir & 15];
+      combinedLowBits |= kJoy8LowBits[activeDir & 7];
     }
   }
 
@@ -459,7 +457,7 @@ int computeJoyMaskFromOffset(int dx, int dy, int radius, float &outNormDx, float
     outNormDy = dy / maxR;
   }
 
-  float deadzone = maxR * 0.20f;
+  float deadzone = std::max(2.0f, maxR * 0.05f);
   if (dist < deadzone)
     return -1;
 
@@ -470,8 +468,8 @@ int computeJoyMaskFromOffset(int dx, int dy, int radius, float &outNormDx, float
   if (angle < 0.0)
     angle += 2.0 * M_PI;
 
-  const double sector = (2.0 * M_PI) / 16.0;
-  int dir = static_cast<int>(std::floor((angle + sector * 0.5) / sector)) & 15;
+  const double sector = (2.0 * M_PI) / 8.0;
+  int dir = static_cast<int>(std::floor((angle + sector * 0.5) / sector)) & 7;
   return dir;
 }
 
@@ -534,15 +532,15 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
                   joyHighlight ? 60 : 30, joyHighlight ? 110 : 40, joyHighlight ? 180 : 60, 120);
   drawAlphaCircle(dst, g.joyCx, g.joyCy, std::max(8, g.joyRadius - 4), 20, 28, 42, 110);
 
-  // Subtle crosshairs + 16-direction perimeter ticks inside joystick
+  // Subtle crosshairs + 8-direction perimeter ticks inside joystick
   fillAlphaRect(dst, {g.joyCx - g.joyRadius + 8, g.joyCy - 1, (g.joyRadius - 8) * 2, 2}, 150, 170, 200, 60);
   fillAlphaRect(dst, {g.joyCx - 1, g.joyCy - g.joyRadius + 8, 2, (g.joyRadius - 8) * 2}, 150, 170, 200, 60);
-  for (int d = 0; d < 16; ++d)
+  for (int d = 0; d < 8; ++d)
   {
-    double ang = d * (2.0 * M_PI / 16.0);
+    double ang = d * (2.0 * M_PI / 8.0);
     int tx = g.joyCx + static_cast<int>(std::sin(ang) * (g.joyRadius - 10));
     int ty = g.joyCy + static_cast<int>(std::cos(ang) * (g.joyRadius - 10));
-    int sz = (d % 4 == 0) ? 5 : ((d % 2 == 0) ? 4 : 3);
+    int sz = (d % 2 == 0) ? 5 : 4;
     bool active = (g_activeJoyDir == d);
     fillAlphaRect(dst, {tx - sz / 2, ty - sz / 2, sz, sz},
                   active ? 255 : 170, active ? 210 : 185, active ? 90 : 210, active ? 230 : 110);

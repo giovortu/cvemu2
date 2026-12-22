@@ -1,8 +1,13 @@
 *.o
+*.obj
+*.res
+*.pdb
+*.ilk
 *.zip
 bin/cvemu2
 bin/CreatiVemu2
 bin/CreatiVemu2.exe
+CvEmu2.exe
 bin/snapshots/
 snapshots/*
 build/
@@ -10,4 +15,18 @@ CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
 CTestTestfile.cmake
+compile_commands.json
 vcpkg_installed/
+
+# Android / Gradle / NDK build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/app/.externalNativeBuild/
+android/local.properties
+android/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex

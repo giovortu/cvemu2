@@ -24,7 +24,7 @@ LIBS     = -L"$(SDL_PATH)/lib" -lmingw32 -lSDL2main -lSDL2 -lz
 # --- ELENCO SORGENTI ---
 OBJ  = video/tms9918.o mem/cvmemory.o cpu/cpu6502.o pia/6821pia.o \\
        video/drv9918.o main.o audio/sn76496.o font/font.o \\
-       savestate/savestate.o menu/menu.o keyboard/keyboard.o $(RES)
+       savestate/savestate.o menu/menu.o joystick/joystick.o keyboard/keyboard.o $(RES)
 
 .PHONY: all clean
 

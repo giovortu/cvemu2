@@ -17,6 +17,7 @@ set(CREATIVEMU_SOURCES
     ${CREATIVEMU_ROOT}/audio/sn76496.cpp
     ${CREATIVEMU_ROOT}/cpu/cpu6502.cpp
     ${CREATIVEMU_ROOT}/font/font.cpp
+    ${CREATIVEMU_ROOT}/joystick/joystick.cpp
     ${CREATIVEMU_ROOT}/keyboard/keyboard.cpp
     ${CREATIVEMU_ROOT}/mem/cvmemory.cpp
     ${CREATIVEMU_ROOT}/menu/menu.cpp

@@ -60,6 +60,7 @@ set(CREATIVEMU_SOURCES
     audio/sn76496.cpp
     cpu/cpu6502.cpp
     font/font.cpp
+    joystick/joystick.cpp
     keyboard/keyboard.cpp
     mem/cvmemory.cpp
     menu/menu.cpp

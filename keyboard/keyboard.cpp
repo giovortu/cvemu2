@@ -22,6 +22,47 @@
 
 extern int  LeftKeys,LeftJoy,RightKeys,RightJoy;
 
+namespace
+{
+bool s_joyUp = false;
+bool s_joyDown = false;
+bool s_joyLeft = false;
+bool s_joyRight = false;
+bool s_joyBtn1 = false;
+bool s_joyBtn2 = false;
+int s_appliedJoyBits = 0;
+
+void updateLeftJoyFromKeyboard()
+{
+  int dx = (s_joyRight ? 1 : 0) - (s_joyLeft ? 1 : 0);
+  int dy = (s_joyDown ? 1 : 0) - (s_joyUp ? 1 : 0);
+
+  // 3x3 lookup table indexed by [dy + 1][dx + 1], matching CreatiVision
+  // active-low direction bitmasks (bits 0..6):
+  //   UL (0x38) | U (0x08) | UR (0x4c)
+  //   L  (0x20) | C (0x00) | R  (0x04)
+  //   DL (0x62) | D (0x02) | DR (0x07)
+  static const int kDirLowBits[3][3] = {
+      {0x38, 0x08, 0x4c},
+      {0x20, 0x00, 0x04},
+      {0x62, 0x02, 0x07},
+  };
+
+  int newBits = kDirLowBits[dy + 1][dx + 1];
+  if (s_joyBtn2)
+    newBits |= 0x0c;
+  if (s_joyBtn1)
+    newBits |= 0x80;
+
+  if (s_appliedJoyBits != newBits)
+  {
+    LeftJoy |= s_appliedJoyBits;
+    LeftJoy &= ~newBits;
+    s_appliedJoyBits = newBits;
+  }
+}
+} // namespace
+
 
 void CheckCvKeysDown( int KeySymbol )
 {
@@ -53,14 +94,14 @@ void CheckCvKeysDown( int KeySymbol )
 
         case SDLK_BACKSPACE: LeftKeys&=0xf6; break; // tasto <-
 
-        case SDLK_LCTRL:     LeftJoy &=0x7f; break;
+        case SDLK_LCTRL:     s_joyBtn1 = true; updateLeftJoyFromKeyboard(); break;
 
-        case SDLK_1:         LeftJoy &=0xf3; break;
+        case SDLK_1:         s_joyBtn2 = true; updateLeftJoyFromKeyboard(); break;
 
-        case SDLK_DOWN:      LeftJoy &=0xfd; break;
-        case SDLK_UP:        LeftJoy &=0xf7; break;
-        case SDLK_LEFT:      LeftJoy &=0xdf; break;
-        case SDLK_RIGHT:     LeftJoy &=0xfb; break;
+        case SDLK_DOWN:      s_joyDown = true; updateLeftJoyFromKeyboard(); break;
+        case SDLK_UP:        s_joyUp = true; updateLeftJoyFromKeyboard(); break;
+        case SDLK_LEFT:      s_joyLeft = true; updateLeftJoyFromKeyboard(); break;
+        case SDLK_RIGHT:     s_joyRight = true; updateLeftJoyFromKeyboard(); break;
 
 
         //case SDLK_LEFTBRACKET:     RightKeys&=0xcf; break;
@@ -128,14 +169,14 @@ void CheckCvKeysUp( int KeySymbol )
 
         case SDLK_BACKSPACE: LeftKeys|=~0xf6; break; // tasto <-
 
-        case SDLK_LCTRL:     LeftJoy |=~0x7f; break;
+        case SDLK_LCTRL:     s_joyBtn1 = false; updateLeftJoyFromKeyboard(); break;
 
-        case SDLK_1:         LeftJoy |=~0xf3; break;
+        case SDLK_1:         s_joyBtn2 = false; updateLeftJoyFromKeyboard(); break;
 
-        case SDLK_DOWN:      LeftJoy |=~0xfd; break;
-        case SDLK_UP:        LeftJoy |=~0xf7; break;
-        case SDLK_LEFT:      LeftJoy |=~0xdf; break;
-        case SDLK_RIGHT:     LeftJoy |=~0xfb; break;
+        case SDLK_DOWN:      s_joyDown = false; updateLeftJoyFromKeyboard(); break;
+        case SDLK_UP:        s_joyUp = false; updateLeftJoyFromKeyboard(); break;
+        case SDLK_LEFT:      s_joyLeft = false; updateLeftJoyFromKeyboard(); break;
+        case SDLK_RIGHT:     s_joyRight = false; updateLeftJoyFromKeyboard(); break;
 
 
         //case SDLK_LEFTBRACKET:     RightKeys|=~0xcf; break;

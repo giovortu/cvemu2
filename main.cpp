@@ -41,6 +41,7 @@
 #include "menu/menu.h"
 #include "savestate/savestate.h"
 #include "keyboard/keyboard.h"
+#include "joystick/joystick.h"
 #include "touch/touch_controls.h"
 
 // ==========================================
@@ -302,6 +303,8 @@ void FreeEmu(void)
     Trash9918(Vdp);
   // Vdp, VdpRam, cvMemory are now static/stack-allocated — no delete needed.
 
+  Gamepad_Shutdown();
+
   SDL_Quit();
 
 } // Fine Free Emu
@@ -318,7 +321,7 @@ void InitScreen(void)
   //************************************
   // Initializzo SDL
   //************************************
-  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) < 0)
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) < 0)
   {
     sprintf(msg, "Couldn't initialize SDL video and timer: %s\n", SDL_GetError());
 #ifdef WINDOWS
@@ -328,6 +331,8 @@ void InitScreen(void)
 #endif
     exit(1);
   }
+
+  Gamepad_Init();
 
   // SDL_WM_SetIcon(SDL_LoadBMP("cvemu2.bmp"), NULL);
   //***************************************************
@@ -779,6 +784,20 @@ void CheckEvents(void)
     case SDL_FINGERMOTION:
     case SDL_FINGERUP:
       TouchControls_HandleEvent(event);
+      break;
+
+    case SDL_CONTROLLERDEVICEADDED:
+    case SDL_CONTROLLERDEVICEREMOVED:
+    case SDL_CONTROLLERAXISMOTION:
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP:
+    case SDL_JOYDEVICEADDED:
+    case SDL_JOYDEVICEREMOVED:
+    case SDL_JOYAXISMOTION:
+    case SDL_JOYHATMOTION:
+    case SDL_JOYBUTTONDOWN:
+    case SDL_JOYBUTTONUP:
+      Gamepad_HandleEvent(event);
       break;
 
     case SDL_WINDOWEVENT:

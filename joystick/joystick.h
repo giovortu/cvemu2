@@ -2,10 +2,13 @@
 // Gestione del Joystick della Creativision /
 //******************************************/
 
-#ifndef __JOYSTICK.H__
-#define __JOYSTICK.H__
+#ifndef JOYSTICK_H
+#define JOYSTICK_H
 
-int LeftHandJoy( void )
-int RightHandJoy( void )
+#include <SDL2/SDL.h>
+
+void Gamepad_Init(void);
+void Gamepad_Shutdown(void);
+bool Gamepad_HandleEvent(const SDL_Event &ev);
 
 #endif
