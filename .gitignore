@@ -30,3 +30,7 @@ android/.idea/
 *.aab
 *.ap_
 *.dex
+
+# Web / Emscripten build artifacts
+web/build/
+web/dist/

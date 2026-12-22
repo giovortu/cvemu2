@@ -74,6 +74,148 @@ const int EMU_PSG_BASE_CLOCK = 3546667;
 #include <unistd.h>
 #endif
 
+#ifndef __EMSCRIPTEN__
+static char s_screenshotPath[512] = {0};
+static int s_screenshotFrames = 260;
+#endif
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+static bool s_webRomLoaded = false;
+
+static void EmulateOneFrame(void)
+{
+  const int cycles_this_slice = 256;
+  for (int guard = 0; guard < 400; ++guard)
+  {
+    exec6502(cycles_this_slice);
+    VdpIrq = Loop9918(Vdp);
+    if (VdpIrq)
+      irq6502();
+    if (Vdp->Line == 0)
+    {
+      RenderScreen();
+      break;
+    }
+  }
+}
+
+static void WebMainLoop(void)
+{
+  static Uint32 last_ticks = 0;
+  static double accumulator_ms = 0.0;
+  const double frame_ms = 20.0 / EMU_TEMPO_MULTIPLIER;
+
+  CheckEvents();
+
+  Uint32 now = SDL_GetTicks();
+  if (last_ticks == 0)
+    last_ticks = now;
+  double dt = static_cast<double>(now - last_ticks);
+  last_ticks = now;
+  if (dt > 60.0)
+    dt = 60.0;
+
+  if (!Paused && s_webRomLoaded)
+  {
+    accumulator_ms += dt;
+    int steps = 0;
+    while (accumulator_ms >= frame_ms && steps < 3)
+    {
+      EmulateOneFrame();
+      accumulator_ms -= frame_ms;
+      ++steps;
+    }
+  }
+  else
+  {
+    accumulator_ms = 0.0;
+  }
+}
+
+extern "C"
+{
+  EMSCRIPTEN_KEEPALIVE int cv_web_load_rom(const char *romPath)
+  {
+    if (!romPath || !*romPath)
+      return 0;
+    if (!createCvMemory(cvMemory, BiosName, const_cast<char *>(romPath)))
+      return 0;
+
+    snprintf(RomName, sizeof(RomName), "%s", romPath);
+    LeftKeys = 0xff;
+    LeftJoy = 0xff;
+    RightKeys = 0xff;
+    RightJoy = 0xff;
+    InitHardware();
+    reset6502();
+    s_webRomLoaded = true;
+    Paused = false;
+    SDL_PauseAudio(audio_enabled ? 0 : 1);
+    RenderScreen();
+    return 1;
+  }
+
+  EMSCRIPTEN_KEEPALIVE void cv_web_reset(void)
+  {
+    if (!s_webRomLoaded)
+      return;
+    nmi6502();
+  }
+
+  EMSCRIPTEN_KEEPALIVE void cv_web_set_paused(int paused)
+  {
+    Paused = (paused != 0);
+    SDL_PauseAudio((Paused || !audio_enabled || !s_webRomLoaded) ? 1 : 0);
+  }
+
+  EMSCRIPTEN_KEEPALIVE int cv_web_is_paused(void)
+  {
+    return Paused ? 1 : 0;
+  }
+
+  EMSCRIPTEN_KEEPALIVE void cv_web_set_audio(int enabled)
+  {
+    audio_enabled = (enabled != 0);
+    SDL_PauseAudio((Paused || !audio_enabled || !s_webRomLoaded) ? 1 : 0);
+  }
+
+  EMSCRIPTEN_KEEPALIVE void cv_web_set_volume(int percent)
+  {
+    if (percent < 0)
+      percent = 0;
+    if (percent > 100)
+      percent = 100;
+    audio_volume = static_cast<float>(percent) / 100.0f;
+  }
+
+  EMSCRIPTEN_KEEPALIVE int cv_web_save_state(void)
+  {
+    if (!s_webRomLoaded)
+      return 0;
+    SaveState();
+    return 1;
+  }
+
+  EMSCRIPTEN_KEEPALIVE int cv_web_load_state(void)
+  {
+    if (!s_webRomLoaded)
+      return 0;
+    LoadState();
+    RenderScreen();
+    return 1;
+  }
+
+  EMSCRIPTEN_KEEPALIVE void cv_web_key(int sdlKey, int pressed)
+  {
+    if (pressed)
+      CheckCvKeysDown(sdlKey);
+    else
+      CheckCvKeysUp(sdlKey);
+  }
+} // extern "C"
+#endif
+
 //****************
 //*     Main     *
 //****************
@@ -137,6 +279,18 @@ int main(int argc, char *argv[])
 
   InitHardware();
 
+#ifdef __EMSCRIPTEN__
+  audio_enabled = false;
+  if (romGivenOnCmdLine)
+  {
+    reset6502();
+    s_webRomLoaded = true;
+  }
+  RenderScreen();
+  SDL_PauseAudio(1);
+  emscripten_set_main_loop(WebMainLoop, 0, 1);
+  return 0;
+#else
   if (romGivenOnCmdLine)
   {
     //******************************
@@ -156,6 +310,48 @@ int main(int argc, char *argv[])
     TouchControls_SetSuppressed(false);
     if (!done && RomName[0] == '\0')
       done = true; // User closed the ROM browser without picking one.
+  }
+
+  if (s_screenshotPath[0] != '\0' && romGivenOnCmdLine)
+  {
+    int frameCount = 0;
+    const int maxFrames = s_screenshotFrames + 80;
+    while (frameCount < maxFrames)
+    {
+      exec6502(256);
+      VdpIrq = Loop9918(Vdp);
+      if (VdpIrq)
+        irq6502();
+      if (Vdp->Line == 0)
+      {
+        ++frameCount;
+        if (frameCount >= s_screenshotFrames)
+        {
+          bool nonBlank = false;
+          const int totalPixels = CV_VIDEO_WIDTH * CV_VIDEO_HEIGHT;
+          const BYTE first = Vdp->XBuf[0];
+          for (int i = 1; i < totalPixels; ++i)
+          {
+            if (Vdp->XBuf[i] != first)
+            {
+              nonBlank = true;
+              break;
+            }
+          }
+          if (nonBlank || frameCount >= maxFrames)
+            break;
+        }
+      }
+    }
+    RenderScreen();
+    if (CvScreen && SDL_SaveBMP(CvScreen, s_screenshotPath) != 0)
+    {
+      fprintf(stderr, "Failed to save screenshot %s: %s\n", s_screenshotPath, SDL_GetError());
+      FreeEmu();
+      return 1;
+    }
+    FreeEmu();
+    return 0;
   }
 
   //**************************************************
@@ -267,6 +463,7 @@ int main(int argc, char *argv[])
   //******************************
 
   return 1;
+#endif
 }
 
 //**************************************************************************
@@ -339,6 +536,9 @@ void InitScreen(void)
   //  Create window
   //***************************************************
 
+#ifdef __EMSCRIPTEN__
+  SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
+#endif
   Screen = SDL_CreateWindow("CreatiVemu2 for Linux", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, VIDEO_WIDTH, VIDEO_HEIGHT, 0);
 
   if (Screen == NULL)
@@ -365,6 +565,8 @@ void InitScreen(void)
 // Setta la caption della finestra
 #ifdef WINDOWS
   SDL_SetWindowTitle(Screen, "CreatiVemu2 for Windows");
+#elif defined(__EMSCRIPTEN__)
+  SDL_SetWindowTitle(Screen, "CreatiVemu2 Web");
 #else
   SDL_SetWindowTitle(Screen, "CreatiVemu2 for Linux");
 #endif
@@ -407,7 +609,7 @@ void AudioCallback(void *udata, Uint8 *stream, int len)
   int frames = len / (sizeof(int16_t) * channels);
   int16_t *out = reinterpret_cast<int16_t *>(stream);
 
-  if (!audio_enabled || frames <= 0)
+  if (!audio_enabled || audio_volume <= 0.0f || frames <= 0)
   {
     memset(stream, 0, len);
     return;
@@ -416,6 +618,11 @@ void AudioCallback(void *udata, Uint8 *stream, int len)
   if (channels == 1)
   {
     sn76496Update(0, out, frames);
+    if (audio_volume < 0.999f)
+    {
+      for (int i = 0; i < frames; i++)
+        out[i] = static_cast<int16_t>(out[i] * audio_volume);
+    }
     return;
   }
 
@@ -427,7 +634,9 @@ void AudioCallback(void *udata, Uint8 *stream, int len)
 
   for (int i = 0; i < frames; i++)
   {
-    int16_t sample = mix[i];
+    int16_t sample = (audio_volume < 0.999f)
+                         ? static_cast<int16_t>(mix[i] * audio_volume)
+                         : mix[i];
     for (int ch = 0; ch < channels; ch++)
       out[i * channels + ch] = sample;
   }
@@ -442,7 +651,11 @@ void InitAudio(void)
 
   desired.freq     = 22050;
   desired.format   = AUDIO_S16SYS;
+#ifdef __EMSCRIPTEN__
+  desired.samples  = 1024;
+#else
   desired.samples  = 256;
+#endif
   desired.channels = 1;
   desired.callback = AudioCallback;
   desired.userdata = NULL;
@@ -456,7 +669,12 @@ void InitAudio(void)
   if (SDL_OpenAudio(&desired, NULL) < 0)
   {
     printf("Couldn't open audio: %s\n", SDL_GetError());
+#ifdef __EMSCRIPTEN__
+    audio_enabled = false;
+    return;
+#else
     exit(2);
+#endif
   }
 
   audio_output_rate     = desired.freq;
@@ -603,6 +821,9 @@ void PresentScreen(void)
 void Syncro(int time)
 {
   (void)time;
+#ifdef __EMSCRIPTEN__
+  return;
+#else
   static Uint32 old_timer = 0;
   const Uint32 frame_delay_ms = (Uint32)((20.0 / EMU_TEMPO_MULTIPLIER) + 0.5);
 
@@ -620,6 +841,7 @@ void Syncro(int time)
     SDL_Delay(frame_delay_ms - elapsed);
 
   old_timer = SDL_GetTicks();
+#endif
 }
 
 //*******************************************
@@ -665,9 +887,29 @@ int CheckCmdLine(int argc, char **argv)
         return 0;
     }
 
-    strcpy(RomName, argv[1]);
-    if (argc > 2)
-      strcpy(BiosName, argv[2]);
+    int posArg = 0;
+    for (int i = 1; i < argc; ++i)
+    {
+#ifndef __EMSCRIPTEN__
+      if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc)
+      {
+        snprintf(s_screenshotPath, sizeof(s_screenshotPath), "%s", argv[++i]);
+        continue;
+      }
+      if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+      {
+        int n = atoi(argv[++i]);
+        if (n > 0)
+          s_screenshotFrames = n;
+        continue;
+      }
+#endif
+      if (posArg == 0)
+        snprintf(RomName, sizeof(RomName), "%s", argv[i]);
+      else if (posArg == 1)
+        snprintf(BiosName, sizeof(BiosName), "%s", argv[i]);
+      ++posArg;
+    }
     return 1;
   }
 
@@ -749,25 +991,48 @@ void CheckEvents(void)
       {
       case SDLK_ESCAPE:
       case SDLK_AC_BACK:
+#ifdef __EMSCRIPTEN__
+        break;
+#else
         done = true;
         break;
+#endif
 
       case SDLK_TAB:
+#ifdef __EMSCRIPTEN__
+        break;
+#else
         sMenu = !sMenu;
         ShowMenu();
         break;
+#endif
 
       case SDLK_F3:
+#ifdef __EMSCRIPTEN__
+        break;
+#else
         SwapFullScreen();
         break;
+#endif
 
       case SDLK_F2:
+#ifdef __EMSCRIPTEN__
+        Paused = !Paused;
+        SDL_PauseAudio((Paused || !audio_enabled || !s_webRomLoaded) ? 1 : 0);
+        break;
+#else
         Paused = !Paused;
         PauseCv();
         break;
+#endif
 
       case SDLK_F5:
+#ifdef __EMSCRIPTEN__
+        if (s_webRomLoaded)
+          nmi6502();
+#else
         nmi6502();
+#endif
         break;
 
       default:

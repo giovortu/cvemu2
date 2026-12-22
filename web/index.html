@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CreatiVemu2 Web</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <h1>CreatiVemu2 Web</h1>
+      <span id="runtime-status" class="status-text">Loading runtime...</span>
+    </header>
+
+    <section class="toolbar" aria-label="Emulator controls">
+      <div class="control-group rom-picker" id="rom-picker">
+        <span class="field-label" id="rom-picker-label">ROM</span>
+        <button type="button" id="rom-picker-btn" class="btn rom-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="rom-picker-label rom-picker-btn" disabled>
+          <span id="rom-picker-text">Loading ROM list...</span>
+        </button>
+        <div id="rom-picker-menu" class="rom-picker-menu" role="listbox" aria-labelledby="rom-picker-label" hidden></div>
+      </div>
+
+      <div class="control-group">
+        <label class="btn" for="rom-file">Load ROM File</label>
+        <input type="file" id="rom-file" accept=".rom,.bin" hidden>
+      </div>
+
+      <div class="control-group buttons">
+        <button type="button" id="btn-reset" class="btn" disabled>Reset (F5)</button>
+        <button type="button" id="btn-pause" class="btn" disabled>Pause (F2)</button>
+        <button type="button" id="btn-audio" class="btn" disabled>Audio: Off</button>
+        <div class="control-group volume-group">
+          <label for="volume-slider">Volume <span id="volume-value">5%</span></label>
+          <input type="range" id="volume-slider" min="0" max="100" value="5" disabled>
+        </div>
+        <button type="button" id="btn-save-state" class="btn" disabled>Save State</button>
+        <label class="btn btn-disabled" id="lbl-load-state" for="state-file">Load State</label>
+        <input type="file" id="state-file" accept=".sav" hidden disabled>
+        <button type="button" id="btn-fullscreen" class="btn">Fullscreen</button>
+      </div>
+    </section>
+
+    <main class="viewport-wrap">
+      <div id="viewport" class="viewport">
+        <canvas id="canvas" width="320" height="240" tabindex="0"></canvas>
+        <div id="drop-overlay" class="drop-overlay" hidden>Drop a .rom file to load</div>
+      </div>
+    </main>
+
+    <p class="start-hint">Press "V" to start a game.</p>
+
+    <section class="status-bar" aria-live="polite">
+      <div>Active ROM: <span id="status-rom">None</span></div>
+      <div>State: <span id="status-state">Initializing</span></div>
+      <div>Gamepad: <span id="status-gamepad">None connected</span></div>
+    </section>
+
+    <section class="controls-ref">
+      <h2>Controls</h2>
+      <table>
+        <tbody>
+          <tr>
+            <th>Start Game</th>
+            <td>Press "V"</td>
+          </tr>
+          <tr>
+            <th>Joystick (8-way)</th>
+            <td>Arrow keys (diagonals supported) or USB/Bluetooth gamepad (Left Stick / D-Pad)</td>
+          </tr>
+          <tr>
+            <th>Fire 1</th>
+            <td>Left Ctrl or Gamepad A</td>
+          </tr>
+          <tr>
+            <th>Fire 2</th>
+            <td>1 or Gamepad B / X</td>
+          </tr>
+          <tr>
+            <th>CreatiVision Keyboard</th>
+            <td>A-Z, 0-9, Shift, Backspace, Enter, Space, comma, period, semicolon, apostrophe, slash</td>
+          </tr>
+          <tr>
+            <th>Emulator</th>
+            <td>F2 Pause, F5 Reset (or Gamepad Back / Select)</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+  <script async src="cvemu2.js"></script>
+</body>
+</html>

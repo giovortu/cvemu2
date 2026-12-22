@@ -580,6 +580,8 @@ void LoadRom(void)
     if (androidStorage && *androidStorage) {
       snprintf(rootDir, sizeof(rootDir), "%s", androidStorage);
     }
+  #elif defined(__EMSCRIPTEN__)
+    // Emscripten virtual filesystem uses "." as root directory.
   #elif defined(WINDOWS)
     GetModuleFileName(NULL, exePath, sizeof(exePath));
   #else
