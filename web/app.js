@@ -27,6 +27,7 @@
   romPickerThumb.hidden = true;
   romPickerBtn.insertBefore(romPickerThumb, romPickerText);
   const romFileInput = document.getElementById("rom-file");
+  const btnStart = document.getElementById("btn-start");
   const btnReset = document.getElementById("btn-reset");
   const btnPause = document.getElementById("btn-pause");
   const btnAudio = document.getElementById("btn-audio");
@@ -48,6 +49,7 @@
   let activeRomName = "";
   let optionButtons = [];
   let selectedOptionIndex = -1;
+  let startKeyTimer = null;
 
   function setRuntimeStatus(text) {
     runtimeStatus.textContent = text;
@@ -59,6 +61,7 @@
 
   function setControlsEnabled(enabled) {
     romPickerBtn.disabled = !enabled;
+    btnStart.disabled = !enabled;
     btnReset.disabled = !enabled;
     btnPause.disabled = !enabled;
     btnAudio.disabled = !enabled;
@@ -342,6 +345,24 @@
     const buf = await file.arrayBuffer();
     loadRomBytes(new Uint8Array(buf), file.name);
     romFileInput.value = "";
+  });
+
+  btnStart.addEventListener("click", function () {
+    if (!api) {
+      return;
+    }
+    unlockAudio();
+    if (startKeyTimer !== null) {
+      clearTimeout(startKeyTimer);
+    }
+    api.key(118, 1); // SDLK_v
+    startKeyTimer = setTimeout(function () {
+      startKeyTimer = null;
+      if (api) {
+        api.key(118, 0);
+      }
+    }, 100);
+    focusCanvas();
   });
 
   btnReset.addEventListener("click", function () {
