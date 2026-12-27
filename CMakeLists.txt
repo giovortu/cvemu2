@@ -56,19 +56,19 @@ endif()
 find_package(ZLIB REQUIRED)
 
 set(CREATIVEMU_SOURCES
-    main.cpp
-    audio/sn76496.cpp
-    cpu/cpu6502.cpp
-    font/font.cpp
-    joystick/joystick.cpp
-    keyboard/keyboard.cpp
-    mem/cvmemory.cpp
-    menu/menu.cpp
-    pia/6821pia.cpp
-    savestate/savestate.cpp
-    touch/touch_controls.cpp
-    video/drv9918.cpp
-    video/tms9918.cpp
+    src/main.cpp
+    src/audio/sn76496.cpp
+    src/cpu/cpu6502.cpp
+    src/font/font.cpp
+    src/joystick/joystick.cpp
+    src/keyboard/keyboard.cpp
+    src/mem/cvmemory.cpp
+    src/menu/menu.cpp
+    src/pia/6821pia.cpp
+    src/savestate/savestate.cpp
+    src/touch/touch_controls.cpp
+    src/video/drv9918.cpp
+    src/video/tms9918.cpp
 )
 
 set(CREATIVEMU_RESOURCES)
@@ -78,7 +78,7 @@ endif()
 
 add_executable(CreatiVemu2 ${CREATIVEMU_SOURCES} ${CREATIVEMU_RESOURCES})
 
-target_include_directories(CreatiVemu2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(CreatiVemu2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_compile_definitions(CreatiVemu2 PRIVATE SDL_MAIN_HANDLED)
 

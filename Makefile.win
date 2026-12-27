@@ -14,17 +14,18 @@ BIN      = CvEmu2.exe
 RES      = CreatiVemu_private.res
 
 # --- FLAG DI COMPILAZIONE ---
-INCS     = -I"$(SDL_PATH)/include" -I.
-CXXFLAGS = $(INCS) -w -O2 -g
+INCS     = -I"$(SDL_PATH)/include" -Isrc
+CXXFLAGS = $(INCS) -std=c++17 -w -O2 -g
 CFLAGS   = $(INCS) -Dmain=SDL_main -w -O2 -g
 
 # Linkage for SDL2 on Windows/MinGW
 LIBS     = -L"$(SDL_PATH)/lib" -lmingw32 -lSDL2main -lSDL2 -lz
 
 # --- ELENCO SORGENTI ---
-OBJ  = video/tms9918.o mem/cvmemory.o cpu/cpu6502.o pia/6821pia.o \\
-       video/drv9918.o main.o audio/sn76496.o font/font.o \\
-       savestate/savestate.o menu/menu.o joystick/joystick.o keyboard/keyboard.o $(RES)
+OBJ  = src/video/tms9918.o src/mem/cvmemory.o src/cpu/cpu6502.o src/pia/6821pia.o \
+       src/video/drv9918.o src/main.o src/audio/sn76496.o src/font/font.o \
+       src/savestate/savestate.o src/menu/menu.o src/joystick/joystick.o \
+       src/keyboard/keyboard.o src/touch/touch_controls.o $(RES)
 
 .PHONY: all clean
 

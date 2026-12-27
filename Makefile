@@ -10,12 +10,13 @@ CPP  = g++
 BIN  = bin/cvemu2
 LIBS = -lSDL2 -lz
 
-# CFLAGS include "-I." così i file cpp possono includere gli header senza percorsi complessi
-CFLAGS = -w -g -O2 -I.
+# CFLAGS include "-Isrc" così i file cpp possono includere gli header senza percorsi complessi
+CFLAGS = -std=c++17 -w -g -O2 -Isrc
 
-OBJ  = video/tms9918.o mem/cvmemory.o cpu/cpu6502.o pia/6821pia.o \
-       video/drv9918.o font/font.o main.o audio/sn76496.o \
-       menu/menu.o savestate/savestate.o joystick/joystick.o keyboard/keyboard.o touch/touch_controls.o
+OBJ  = src/video/tms9918.o src/mem/cvmemory.o src/cpu/cpu6502.o src/pia/6821pia.o \
+       src/video/drv9918.o src/font/font.o src/main.o src/audio/sn76496.o \
+       src/menu/menu.o src/savestate/savestate.o src/joystick/joystick.o \
+       src/keyboard/keyboard.o src/touch/touch_controls.o
 
 .PHONY: all clean install
 

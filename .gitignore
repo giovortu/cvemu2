@@ -34,3 +34,6 @@ android/.idea/
 # Web / Emscripten build artifacts
 web/build/
 web/dist/
+
+# Local hook cache
+.impeccable/
