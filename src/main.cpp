@@ -111,7 +111,13 @@ void ResetAudioBuffer(void)
   if (s_audioDeviceOpen)
     SDL_LockAudio();
   audio_read_pos = 0;
-  audio_write_pos = 0;
+  /* Pre-buffer 2 frames (40 ms) of silence so AudioCallback never immediately
+     underruns on startup or resume before the first emulation frames finish. */
+  int prefill = AudioSamplesPerFrame() * 2;
+  if (prefill > AUDIO_BUFFER_SIZE / 2)
+    prefill = AUDIO_BUFFER_SIZE / 2;
+  memset(audio_buffer, 0, static_cast<size_t>(prefill) * sizeof(int16_t));
+  audio_write_pos = prefill;
   if (s_audioDeviceOpen)
     SDL_UnlockAudio();
 }
@@ -499,7 +505,23 @@ int main(int argc, char *argv[])
 #endif
 
         ProduceFrameAudio();
-        RenderScreen();
+        /* Audio-first frameskip safety valve: if audio ring dropped below 1 frame (<20ms)
+           due to a host/Android surface upload spike, skip presenting up to 2 frames so
+           emulation refills the ring immediately without audio crackling. */
+        static int s_audioSkipRun = 0;
+        Uint32 now_f = SDL_GetTicks();
+        bool audio_low = s_audioDeviceOpen && !Paused &&
+                         s_lastAudioCbTicks != 0 && (now_f - s_lastAudioCbTicks) < 150u &&
+                         AudioRingQueued() < AudioSamplesPerFrame();
+        if (audio_low && s_audioSkipRun < 2)
+        {
+          ++s_audioSkipRun;
+        }
+        else
+        {
+          s_audioSkipRun = 0;
+          RenderScreen();
+        }
       }
 
 #ifdef AUDIO_TELEMETRY
@@ -761,6 +783,8 @@ void InitAudio(void)
   desired.format   = AUDIO_S16SYS;
 #ifdef __EMSCRIPTEN__
   desired.samples  = 1024;
+#elif defined(__ANDROID__)
+  desired.samples  = 512;
 #else
   desired.samples  = 256;
 #endif
@@ -913,8 +937,21 @@ void PresentScreen(void)
       dest.y = (rh - dest.h) / 2;
     }
 
-    SDL_FillRect(RealWindowSurface, NULL,
-                 SDL_MapRGB(RealWindowSurface->format, 0, 0, 0));
+    Uint32 black = SDL_MapRGB(RealWindowSurface->format, 0, 0, 0);
+    if (dest.x > 0)
+    {
+      SDL_Rect leftBar = {0, 0, dest.x, rh};
+      SDL_Rect rightBar = {dest.x + dest.w, 0, rw - (dest.x + dest.w), rh};
+      SDL_FillRect(RealWindowSurface, &leftBar, black);
+      SDL_FillRect(RealWindowSurface, &rightBar, black);
+    }
+    if (dest.y > 0)
+    {
+      SDL_Rect topBar = {0, 0, rw, dest.y};
+      SDL_Rect botBar = {0, dest.y + dest.h, rw, rh - (dest.y + dest.h)};
+      SDL_FillRect(RealWindowSurface, &topBar, black);
+      SDL_FillRect(RealWindowSurface, &botBar, black);
+    }
     SDL_BlitScaled(WindowSurface, NULL, RealWindowSurface, &dest);
   }
 
@@ -944,12 +981,17 @@ void Syncro(int time)
     return;
 
   // Audio-clock pacing: when SDL audio is actively draining the ring buffer, lock
-  // frame production to the DAC clock (3-frame = 60ms cushion) with zero drift.
+  // frame production to the DAC clock with zero drift (4-frame cushion on Android,
+  // 3-frame cushion on desktop).
   Uint32 now = SDL_GetTicks();
   if (s_audioDeviceOpen && !Paused &&
       s_lastAudioCbTicks != 0 && (now - s_lastAudioCbTicks) < 150u)
   {
+#ifdef __ANDROID__
+    const int target_samples = AudioSamplesPerFrame() * 4;
+#else
     const int target_samples = AudioSamplesPerFrame() * 3;
+#endif
     Uint32 wait_start = now;
     while (AudioRingQueued() > target_samples && !done && !Paused && !sMenu)
     {
