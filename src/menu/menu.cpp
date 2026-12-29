@@ -715,6 +715,13 @@ void LoadRom(void)
   int dragAccum = 0;
   int touchDownIdx = -1;
 
+  const int rowHeight = 12;
+  const int textStartY = 70;
+  // Font glyphs in fontdata.h occupy cell rows 5..11 (7 px tall).
+  // Starting the 11 px highlight at +3 px gives 2 px padding above and below the text.
+  const int selOffsetY = 3;
+  const int listTopY = textStartY + selOffsetY;
+
   while (!inputDone && !inputCancel && !done)
   {
     SDL_UpperBlit(CvScreen, NULL, WindowSurface, &CvRect);
@@ -741,10 +748,10 @@ void LoadRom(void)
       displayName = fitTextToWidth(font, displayName, 276);
 
       if (idx == selected) {
-        SDL_Rect selRect = { 15, 70 + i * 12, 280, 11 };
+        SDL_Rect selRect = { 16, listTopY + i * rowHeight, 288, 11 };
         SDL_FillRect(WindowSurface, &selRect, SDL_MapRGB(WindowSurface->format, 0x7f, 0x7f, 0x3f));
       }
-      drawString(WindowSurface, font, 20, 70 + i * 12, "%s", displayName.c_str());
+      drawString(WindowSurface, font, 20, textStartY + i * rowHeight, "%s", displayName.c_str());
     }
 
     PresentScreen();
@@ -827,9 +834,9 @@ void LoadRom(void)
           dragAccum = 0;
           touchDownIdx = -1;
 
-          if (vy >= 70 && vy < 70 + maxVisible * 12)
+          if (vy >= listTopY && vy < listTopY + maxVisible * rowHeight)
           {
-            int row = (vy - 70) / 12;
+            int row = (vy - listTopY) / rowHeight;
             int idx = scrollOffset + row;
             if (idx >= 0 && idx < static_cast<int>(entries.size()))
             {
@@ -887,9 +894,9 @@ void LoadRom(void)
             int py = static_cast<int>(ev.tfinger.y * rh);
             int vx = 0, vy = 0;
             if (mapWindowToVirtual(px, py, rw, rh, vx, vy) &&
-                vx >= 12 && vx < 308 && vy >= 70 && vy < 70 + maxVisible * 12)
+                vx >= 12 && vx < 308 && vy >= listTopY && vy < listTopY + maxVisible * rowHeight)
             {
-              int row = (vy - 70) / 12;
+              int row = (vy - listTopY) / rowHeight;
               int idx = scrollOffset + row;
               if (idx == touchDownIdx)
               {
@@ -907,9 +914,9 @@ void LoadRom(void)
           SDL_GetWindowSize(Screen, &rw, &rh);
           int vx = 0, vy = 0;
           if (mapWindowToVirtual(ev.button.x, ev.button.y, rw, rh, vx, vy) &&
-              vx >= 12 && vx < 308 && vy >= 70 && vy < 70 + maxVisible * 12)
+              vx >= 12 && vx < 308 && vy >= listTopY && vy < listTopY + maxVisible * rowHeight)
           {
-            int row = (vy - 70) / 12;
+            int row = (vy - listTopY) / rowHeight;
             int idx = scrollOffset + row;
             if (idx >= 0 && idx < static_cast<int>(entries.size()))
             {
