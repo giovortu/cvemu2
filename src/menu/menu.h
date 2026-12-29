@@ -19,6 +19,7 @@ extern SDL_Surface *WindowSurface;
 extern SDL_Surface *CvScreen;
 extern tms9918 *Vdp;
 extern bool sMenu,Paused,done;
+extern void ResetAudioBuffer(void);
 extern struct SDLFont *font;
 extern struct SDLFont *fontDark;
 extern SDL_Color SDL_CvPal[16],SDL_CvPalBw[16];

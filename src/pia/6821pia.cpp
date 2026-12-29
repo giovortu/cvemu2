@@ -695,15 +695,8 @@ void WrPiaPortA(offs_t A , data8_t Value)
 void WrPiaPortB(offs_t B , data8_t Value)
 {
  (void)B;
- // La porta in output invia i dati al chip audio
-	SDL_LockAudio();
+ // La porta in output invia i dati al chip audio (stesso thread di sn76496Update)
   sn76496Write(0,Value);
-	SDL_UnlockAudio();
-
-//exit(0);
-
-
-
 }
 
 //********************************

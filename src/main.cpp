@@ -74,6 +74,93 @@ const int EMU_PSG_BASE_CLOCK = 3546667;
 #include <unistd.h>
 #endif
 
+static bool s_audioDeviceOpen = false;
+static volatile Uint32 s_lastAudioCbTicks = 0;
+
+static int AudioRingQueuedLocked(void)
+{
+  int q = audio_write_pos - audio_read_pos;
+  if (q < 0)
+    q += AUDIO_BUFFER_SIZE;
+  return q;
+}
+
+static int AudioRingQueued(void)
+{
+  if (!s_audioDeviceOpen)
+    return 0;
+  SDL_LockAudio();
+  int q = AudioRingQueuedLocked();
+  SDL_UnlockAudio();
+  return q;
+}
+
+static int AudioSamplesPerFrame(void)
+{
+  int rate = (audio_output_rate > 0) ? audio_output_rate : 22050;
+  int n = static_cast<int>((static_cast<double>(rate) / (50.0 * EMU_TEMPO_MULTIPLIER)) + 0.5);
+  if (n < 64)
+    n = 64;
+  if (n > 2048)
+    n = 2048;
+  return n;
+}
+
+void ResetAudioBuffer(void)
+{
+  if (s_audioDeviceOpen)
+    SDL_LockAudio();
+  audio_read_pos = 0;
+  audio_write_pos = 0;
+  if (s_audioDeviceOpen)
+    SDL_UnlockAudio();
+}
+
+void ProduceFrameAudio(void)
+{
+  if (!s_audioDeviceOpen)
+    return;
+
+  int samples = AudioSamplesPerFrame();
+#ifdef __EMSCRIPTEN__
+  /* WebAudio runs on its own DAC clock while requestAnimationFrame runs on the display clock.
+     Gently nudge +/-4 samples (+/-0.9%) when ring depth drifts so Web audio stays locked. */
+  int q_now = AudioRingQueued();
+  if (q_now < samples * 2)
+    samples += 4;
+  else if (q_now > samples * 5)
+    samples -= 4;
+#endif
+
+  int16_t frame_pcm[2048];
+  if (audio_enabled)
+    sn76496Update(0, frame_pcm, samples);
+  else
+    memset(frame_pcm, 0, static_cast<size_t>(samples) * sizeof(int16_t));
+
+  SDL_LockAudio();
+  int queued = AudioRingQueuedLocked();
+  const int max_backlog = samples * 8;
+  if (queued + samples >= AUDIO_BUFFER_SIZE || queued > max_backlog)
+  {
+    int keep = samples * 3;
+    int r = audio_write_pos - keep;
+    if (r < 0)
+      r += AUDIO_BUFFER_SIZE;
+    audio_read_pos = r;
+  }
+
+  int w = audio_write_pos;
+  for (int i = 0; i < samples; ++i)
+  {
+    audio_buffer[w] = frame_pcm[i];
+    if (++w >= AUDIO_BUFFER_SIZE)
+      w = 0;
+  }
+  audio_write_pos = w;
+  SDL_UnlockAudio();
+}
+
 #ifndef __EMSCRIPTEN__
 static char s_screenshotPath[512] = {0};
 static int s_screenshotFrames = 260;
@@ -94,6 +181,7 @@ static void EmulateOneFrame(void)
       irq6502();
     if (Vdp->Line == 0)
     {
+      ProduceFrameAudio();
       RenderScreen();
       break;
     }
@@ -151,6 +239,7 @@ extern "C"
     reset6502();
     s_webRomLoaded = true;
     Paused = false;
+    ResetAudioBuffer();
     SDL_PauseAudio(audio_enabled ? 0 : 1);
     RenderScreen();
     return 1;
@@ -160,12 +249,14 @@ extern "C"
   {
     if (!s_webRomLoaded)
       return;
+    ResetAudioBuffer();
     nmi6502();
   }
 
   EMSCRIPTEN_KEEPALIVE void cv_web_set_paused(int paused)
   {
     Paused = (paused != 0);
+    ResetAudioBuffer();
     SDL_PauseAudio((Paused || !audio_enabled || !s_webRomLoaded) ? 1 : 0);
   }
 
@@ -177,6 +268,7 @@ extern "C"
   EMSCRIPTEN_KEEPALIVE void cv_web_set_audio(int enabled)
   {
     audio_enabled = (enabled != 0);
+    ResetAudioBuffer();
     SDL_PauseAudio((Paused || !audio_enabled || !s_webRomLoaded) ? 1 : 0);
   }
 
@@ -406,6 +498,7 @@ int main(int argc, char *argv[])
         // --------------------------
 #endif
 
+        ProduceFrameAudio();
         RenderScreen();
       }
 
@@ -599,46 +692,61 @@ void SetupScreen()
 //*******************************************
 // AudioCallback function
 //*******************************************
-// Runs in SDL's audio thread. Following FunnyMu design, samples are
-// generated directly in the callback from current SN76496 state.
+// Runs in SDL's audio thread. Reads frame-synchronized samples produced by
+// ProduceFrameAudio() on the emulation thread so PSG timing stays locked to
+// 50 Hz frames with no cross-thread SN76496 state contention.
 //*******************************************
 void AudioCallback(void *udata, Uint8 *stream, int len)
 {
   (void)udata;
+  s_lastAudioCbTicks = SDL_GetTicks();
+
   int channels = (audio_output_channels > 0) ? audio_output_channels : 1;
-  int frames = len / (sizeof(int16_t) * channels);
+  int frames = len / static_cast<int>(sizeof(int16_t) * channels);
   int16_t *out = reinterpret_cast<int16_t *>(stream);
 
-  if (!audio_enabled || audio_volume <= 0.0f || frames <= 0)
+  if (frames <= 0)
+    return;
+
+  if (Paused || audio_volume <= 0.0f)
   {
-    memset(stream, 0, len);
+    memset(stream, 0, static_cast<size_t>(len));
+    audio_read_pos = audio_write_pos;
     return;
   }
 
-  if (channels == 1)
+  int r = audio_read_pos;
+  int w = audio_write_pos;
+  int avail = w - r;
+  if (avail < 0)
+    avail += AUDIO_BUFFER_SIZE;
+
+  const bool scale = (audio_volume < 0.999f);
+  int copy_n = (avail < frames) ? avail : frames;
+
+  for (int i = 0; i < copy_n; ++i)
   {
-    sn76496Update(0, out, frames);
-    if (audio_volume < 0.999f)
+    int16_t sample = audio_buffer[r];
+    if (++r >= AUDIO_BUFFER_SIZE)
+      r = 0;
+    if (scale)
+      sample = static_cast<int16_t>(sample * audio_volume);
+    if (channels == 1)
     {
-      for (int i = 0; i < frames; i++)
-        out[i] = static_cast<int16_t>(out[i] * audio_volume);
+      out[i] = sample;
     }
-    return;
+    else
+    {
+      for (int ch = 0; ch < channels; ++ch)
+        out[i * channels + ch] = sample;
+    }
   }
+  audio_read_pos = r;
 
-  int16_t mix[1024];
-  if (frames > 1024)
-    frames = 1024;
-
-  sn76496Update(0, mix, frames);
-
-  for (int i = 0; i < frames; i++)
+  if (copy_n < frames)
   {
-    int16_t sample = (audio_volume < 0.999f)
-                         ? static_cast<int16_t>(mix[i] * audio_volume)
-                         : mix[i];
-    for (int ch = 0; ch < channels; ch++)
-      out[i * channels + ch] = sample;
+    memset(out + copy_n * channels, 0,
+           static_cast<size_t>(frames - copy_n) * static_cast<size_t>(channels) * sizeof(int16_t));
   }
 }
 
@@ -669,6 +777,7 @@ void InitAudio(void)
   if (SDL_OpenAudio(&desired, NULL) < 0)
   {
     printf("Couldn't open audio: %s\n", SDL_GetError());
+    s_audioDeviceOpen = false;
 #ifdef __EMSCRIPTEN__
     audio_enabled = false;
     return;
@@ -677,8 +786,10 @@ void InitAudio(void)
 #endif
   }
 
+  s_audioDeviceOpen     = true;
   audio_output_rate     = desired.freq;
   audio_output_channels = desired.channels;
+  ResetAudioBuffer();
 
   // Store a pointer to the desired spec for legacy references (non-owning).
   static SDL_AudioSpec s_audio_spec = desired;
@@ -710,6 +821,7 @@ void InitHardware(void)
   // Sync76489(&SoundChip,SN76489_SYNC);
 
   sn76496Init(0, (int)(EMU_PSG_BASE_CLOCK * EMU_PITCH_MULTIPLIER), 150, audio_output_rate);
+  ResetAudioBuffer();
 
   //******************************************
   // Inizializzo l'emulazione del chip video
@@ -824,23 +936,41 @@ void Syncro(int time)
 #ifdef __EMSCRIPTEN__
   return;
 #else
-  static Uint32 old_timer = 0;
-  const Uint32 frame_delay_ms = (Uint32)((20.0 / EMU_TEMPO_MULTIPLIER) + 0.5);
+  static double next_frame_ms = 0.0;
+  const double frame_delay_ms = 20.0 / EMU_TEMPO_MULTIPLIER;
 
-  // FunnyMu-style pacing: throttle once per completed frame.
+  // Throttle once per completed frame.
   if (Vdp->Line != 0)
     return;
 
-  if (old_timer == 0)
-    old_timer = SDL_GetTicks();
-
-  // Fix: use SDL_Delay() to yield the CPU instead of a busy-wait spin.
+  // Audio-clock pacing: when SDL audio is actively draining the ring buffer, lock
+  // frame production to the DAC clock (3-frame = 60ms cushion) with zero drift.
   Uint32 now = SDL_GetTicks();
-  Uint32 elapsed = now - old_timer;
-  if (elapsed < frame_delay_ms)
-    SDL_Delay(frame_delay_ms - elapsed);
+  if (s_audioDeviceOpen && !Paused &&
+      s_lastAudioCbTicks != 0 && (now - s_lastAudioCbTicks) < 150u)
+  {
+    const int target_samples = AudioSamplesPerFrame() * 3;
+    Uint32 wait_start = now;
+    while (AudioRingQueued() > target_samples && !done && !Paused && !sMenu)
+    {
+      if ((SDL_GetTicks() - wait_start) > 100u)
+        break;
+      SDL_Delay(1);
+    }
+    next_frame_ms = 0.0;
+    return;
+  }
 
-  old_timer = SDL_GetTicks();
+  // Fallback drift-free wall-clock pacing (audio paused, muted, or dummy/stalled driver).
+  double cur = static_cast<double>(now);
+  if (next_frame_ms == 0.0 || (cur - next_frame_ms) > 100.0)
+    next_frame_ms = cur + frame_delay_ms;
+  else
+    next_frame_ms += frame_delay_ms;
+
+  double remaining = next_frame_ms - cur;
+  if (remaining > 1.0)
+    SDL_Delay(static_cast<Uint32>(remaining));
 #endif
 }
 
@@ -1018,10 +1148,13 @@ void CheckEvents(void)
       case SDLK_F2:
 #ifdef __EMSCRIPTEN__
         Paused = !Paused;
+        ResetAudioBuffer();
         SDL_PauseAudio((Paused || !audio_enabled || !s_webRomLoaded) ? 1 : 0);
         break;
 #else
         Paused = !Paused;
+        ResetAudioBuffer();
+        SDL_PauseAudio(Paused ? 1 : 0);
         PauseCv();
         break;
 #endif

@@ -207,6 +207,7 @@ void ShowMenu(void)
     // Metto in pausa l'emulazione
     Paused = true;
     SDL_PauseAudio(1);
+    ResetAudioBuffer();
 
     // Inizializzo il menu
     InitMenu();
@@ -315,6 +316,7 @@ void ShowMenu(void)
   {
     // Disattivo la pausa...
     Paused = false;
+    ResetAudioBuffer();
     SDL_PauseAudio(0);
   }
 }

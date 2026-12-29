@@ -204,7 +204,7 @@
 
   #define AUDIO_BUFFER_SIZE (SAMPLE_RATE * 4)   // 4-second ring buffer — fits any ALSA/PulseAudio latency
   int16_t audio_buffer[AUDIO_BUFFER_SIZE];
-  volatile int audio_write_pos = 8192;
+  volatile int audio_write_pos = 0;
   volatile int audio_read_pos = 0;
   bool Paused=false;
 
@@ -263,6 +263,12 @@
   //*****************************
   void ShowMenu(void);
   
+  //*****************************
+  // Audio ring buffer helpers
+  //*****************************
+  void ResetAudioBuffer(void);
+  void ProduceFrameAudio(void);
+
   //*****************************
   // Audio callback function
   //*****************************
