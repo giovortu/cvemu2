@@ -705,8 +705,10 @@ void InitScreen(void)
   // Initializzo SDL
   //************************************
 #ifdef __ANDROID__
-  // Keep Android TV remotes as keyboard input (DPAD/SELECT/BACK/MENU) so
-  // Bluetooth gamepads (e.g. Google Stadia) claim Player 1 (LeftJoy) slot 0.
+  // Disable Android accelerometer-as-joystick so tilting a phone never scrolls
+  // menus or moves the CreatiVision joystick, and keep Android TV remotes as
+  // keyboard input (DPAD/SELECT/BACK/MENU) so Bluetooth gamepads claim Player 1.
+  SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
   SDL_SetHint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0");
   SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 #endif
@@ -780,9 +782,6 @@ void SetupScreen()
   CvRect.x = (VIDEO_WIDTH / 2) - (CvRect.w / 2);
   CvRect.y = (VIDEO_HEIGHT / 2) - (CvRect.h / 2);
   SDL_FillRect(WindowSurface, &CvRect, color);
-
-  if (!sMenu && !Paused)
-    TouchControls_Render(RealWindowSurface);
 
   SDL_UpdateWindowSurface(Screen);
   // Fine inizializzazione video

@@ -106,10 +106,13 @@ struct ControlGeometry
 constexpr int kMaxFingers = 10;
 ActiveFinger g_fingers[kMaxFingers];
 TouchLayoutConfig g_cfg;
+std::string g_rootDir;
 std::string g_configPath;
 SDLFont *g_touchFont = nullptr;
 SDL_Surface *g_blendPixel = nullptr;
 SDL_Surface *g_leftKbdBmp = nullptr;
+bool g_initialized = false;
+bool g_triedLoadKbdBmp = false;
 bool g_inLayoutEditor = false;
 bool g_suppressed = false;
 int g_appliedJoyLowBits = 0;
@@ -391,13 +394,29 @@ void ensureBlendPixel()
   if (!g_blendPixel)
   {
     g_blendPixel = SDL_CreateRGBSurfaceWithFormat(0, 1, 1, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (g_leftKbdBmp)
-  {
-    SDL_FreeSurface(g_leftKbdBmp);
-    g_leftKbdBmp = nullptr;
-  }
-  if (g_blendPixel)
+    if (g_blendPixel)
       SDL_SetSurfaceBlendMode(g_blendPixel, SDL_BLENDMODE_BLEND);
+  }
+}
+
+void ensureLeftKbdBmp()
+{
+  if (g_leftKbdBmp || g_triedLoadKbdBmp)
+    return;
+  g_triedLoadKbdBmp = true;
+
+  std::string bmpPath = g_rootDir.empty()
+                            ? "assets/cv_left_kbd.bmp"
+                            : (g_rootDir + "/assets/cv_left_kbd.bmp");
+  SDL_Surface *loaded = SDL_LoadBMP(bmpPath.c_str());
+  if (!loaded)
+    loaded = SDL_LoadBMP("assets/cv_left_kbd.bmp");
+  if (loaded)
+  {
+    g_leftKbdBmp = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ARGB8888, 0);
+    SDL_FreeSurface(loaded);
+    if (g_leftKbdBmp)
+      SDL_SetSurfaceBlendMode(g_leftKbdBmp, SDL_BLENDMODE_NONE);
   }
 }
 
@@ -928,22 +947,8 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
                           g_cfg.keyboardHalf == 0 ? "HALF: LEFT  (TAP R)" : "HALF: RIGHT (TAP L)",
                           localHalfBtn.w - 8);
 
-          if (g_cfg.keyboardHalf == 0 && !g_leftKbdBmp)
-          {
-            static bool triedLoad = false;
-            if (!triedLoad)
-            {
-              triedLoad = true;
-              SDL_Surface *loaded = SDL_LoadBMP("assets/cv_left_kbd.bmp");
-              if (loaded)
-              {
-                g_leftKbdBmp = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ARGB8888, 0);
-                SDL_FreeSurface(loaded);
-                if (g_leftKbdBmp)
-                  SDL_SetSurfaceBlendMode(g_leftKbdBmp, SDL_BLENDMODE_NONE);
-              }
-            }
-          }
+          if (g_cfg.keyboardHalf == 0)
+            ensureLeftKbdBmp();
           bool useBmp = (g_cfg.keyboardHalf == 0 && g_leftKbdBmp != nullptr);
           if (useBmp)
             SDL_BlitScaled(g_leftKbdBmp, nullptr, g_cache.kbdSurf, &localImgRect);
@@ -1116,22 +1121,8 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
                     g_cfg.keyboardHalf == 0 ? "HALF: LEFT  (TAP R)" : "HALF: RIGHT (TAP L)");
 
     const KeyDef(&keys)[4][6] = (g_cfg.keyboardHalf == 0) ? kLeftHalfKeys : kRightHalfKeys;
-    if (g_cfg.keyboardHalf == 0 && !g_leftKbdBmp)
-    {
-      static bool triedLoad = false;
-      if (!triedLoad)
-      {
-        triedLoad = true;
-        SDL_Surface *loaded = SDL_LoadBMP("assets/cv_left_kbd.bmp");
-        if (loaded)
-        {
-          g_leftKbdBmp = SDL_ConvertSurfaceFormat(loaded, dst->format->format, 0);
-          SDL_FreeSurface(loaded);
-          if (g_leftKbdBmp)
-            SDL_SetSurfaceBlendMode(g_leftKbdBmp, SDL_BLENDMODE_NONE);
-        }
-      }
-    }
+    if (g_cfg.keyboardHalf == 0)
+      ensureLeftKbdBmp();
     bool useBmp = (g_cfg.keyboardHalf == 0 && g_leftKbdBmp != nullptr);
     if (useBmp)
     {
@@ -1210,40 +1201,36 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
 
 void TouchControls_Init(const char *rootDir)
 {
+  invalidateOverlayCache();
   g_suppressed = false;
   g_inLayoutEditor = false;
+  g_triedLoadKbdBmp = false;
   if (rootDir && *rootDir)
-    g_configPath = std::string(rootDir) + "/touch_layout.cfg";
-  else
-    g_configPath = "touch_layout.cfg";
-
-  if (!g_touchFont)
-    g_touchFont = initFont(1, 1, 1, 20);
-
-  if (!g_leftKbdBmp)
   {
-    std::string bmpPath = (rootDir && *rootDir)
-                              ? (std::string(rootDir) + "/assets/cv_left_kbd.bmp")
-                              : "assets/cv_left_kbd.bmp";
-    SDL_Surface *loaded = SDL_LoadBMP(bmpPath.c_str());
-    if (!loaded)
-      loaded = SDL_LoadBMP("assets/cv_left_kbd.bmp");
-    if (loaded)
-    {
-      g_leftKbdBmp = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ARGB8888, 0);
-      SDL_FreeSurface(loaded);
-      if (g_leftKbdBmp)
-        SDL_SetSurfaceBlendMode(g_leftKbdBmp, SDL_BLENDMODE_NONE);
-    }
+    g_rootDir = rootDir;
+    g_configPath = g_rootDir + "/touch_layout.cfg";
+  }
+  else
+  {
+    g_rootDir.clear();
+    g_configPath = "touch_layout.cfg";
   }
 
+  if (!g_touchFont)
+    g_touchFont = initFont(1, 1, 1, 1.0f);
+
+  ensureLeftKbdBmp();
   loadConfig();
+  g_initialized = true;
 }
 
 void TouchControls_Shutdown(void)
 {
+  g_initialized = false;
   g_suppressed = false;
   g_inLayoutEditor = false;
+  g_triedLoadKbdBmp = false;
+  g_cfg.enabled = false;
   TouchControls_ReleaseAll();
   invalidateOverlayCache();
   if (g_leftKbdBmp)
@@ -1467,7 +1454,7 @@ bool TouchControls_HandleEvent(const SDL_Event &ev)
 
 void TouchControls_Render(SDL_Surface *surface)
 {
-  if (!g_cfg.enabled || g_inLayoutEditor || g_suppressed || !surface)
+  if (!g_initialized || !g_cfg.enabled || g_inLayoutEditor || g_suppressed || !surface || !g_touchFont)
     return;
 
   ControlGeometry g = computeGeometry(surface->w, surface->h);

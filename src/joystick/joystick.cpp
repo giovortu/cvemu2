@@ -9,6 +9,7 @@
 #include "joystick.h"
 
 #include <cmath>
+#include <cstring>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -228,6 +229,10 @@ void clearPadInputs(PadState &p)
 
 void openDevice(int deviceIndex)
 {
+  const char *devName = SDL_JoystickNameForIndex(deviceIndex);
+  if (devName && std::strcmp(devName, "Android Accelerometer") == 0)
+    return;
+
   SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(deviceIndex);
   if (id >= 0 && findSlotByInstanceId(id) >= 0)
     return;

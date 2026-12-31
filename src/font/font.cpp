@@ -101,7 +101,12 @@ SDLFont *initFont(float r, float g, float b, float a)
       tempFont->data[count * 4] = (unsigned char)255 * (unsigned char)r;
       tempFont->data[count * 4 + 1] = (unsigned char)255 * (unsigned char)g;
       tempFont->data[count * 4 + 2] = (unsigned char)255 * (unsigned char)b;
-      tempFont->data[count * 4 + 3] = (unsigned char)(((float)st[k]) * a);
+      float alphaVal = static_cast<float>(st[k]) * a;
+      if (alphaVal < 0.0f)
+        alphaVal = 0.0f;
+      else if (alphaVal > 255.0f)
+        alphaVal = 255.0f;
+      tempFont->data[count * 4 + 3] = static_cast<unsigned char>(alphaVal);
       count++;
     }
   }
