@@ -392,6 +392,11 @@ void MenuSwapPorts(void)
   Gamepad_SwapPorts();
 }
 
+void MenuToggleJoyMode(void)
+{
+  Gamepad_SetFourWayMode(!Gamepad_IsFourWayMode());
+}
+
 void MenuExitApp(void)
 {
   done = true;
@@ -416,6 +421,7 @@ std::vector<MenuItemDef> buildMenuItems()
   items.push_back({"SOFT RESET (NMI)", MenuSoftReset, false});
   items.push_back({"HARD RESET", MenuResetEmu, false});
   items.push_back({Gamepad_ArePortsSwapped() ? "PAD1: RIGHT (P2)" : "PAD1: LEFT (P1)", MenuSwapPorts, true});
+  items.push_back({Gamepad_IsFourWayMode() ? "JOYSTICK: 4-WAY" : "JOYSTICK: 16-WAY", MenuToggleJoyMode, true});
   items.push_back({"ABOUT", ShowAbout, true});
   items.push_back({"EXIT APP", MenuExitApp, false});
   items.push_back({"RESUME", NULL, false});
@@ -477,7 +483,7 @@ void ensureMenuSurface(int width, int height)
 void drawMenuItems(const std::vector<MenuItemDef> &items, int Selected)
 {
   const int itemStep = 11;
-  const int listStartY = 24;
+  const int listStartY = 22;
   const int menuW = 200;
   const int menuH = listStartY + static_cast<int>(items.size()) * itemStep + 18;
   ensureMenuSurface(menuW, menuH);
@@ -680,7 +686,7 @@ void ShowMenu(void)
             if (vx >= MenuRect.x && vx < (MenuRect.x + MenuRect.w) &&
                 vy >= MenuRect.y && vy < (MenuRect.y + MenuRect.h))
             {
-              int relY = vy - (MenuRect.y + 24);
+              int relY = vy - (MenuRect.y + 22);
               int count = static_cast<int>(items.size());
               if (relY >= 0 && relY < count * 11)
               {

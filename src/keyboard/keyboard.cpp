@@ -19,6 +19,7 @@
 //****************************************************************************************
 
 #include <SDL2/SDL.h>
+#include "../joystick/joystick.h"
 
 extern int  LeftKeys,LeftJoy,RightKeys,RightJoy;
 
@@ -28,6 +29,7 @@ bool s_joyUp = false;
 bool s_joyDown = false;
 bool s_joyLeft = false;
 bool s_joyRight = false;
+int s_lastJoyAxis = 0; // 0 = horizontal last pressed, 1 = vertical last pressed
 bool s_joyBtn1 = false;
 bool s_joyBtn2 = false;
 int s_appliedJoyBits = 0;
@@ -36,6 +38,14 @@ void updateLeftJoyFromKeyboard()
 {
   int dx = (s_joyRight ? 1 : 0) - (s_joyLeft ? 1 : 0);
   int dy = (s_joyDown ? 1 : 0) - (s_joyUp ? 1 : 0);
+
+  if (Gamepad_IsFourWayMode() && dx != 0 && dy != 0)
+  {
+    if (s_lastJoyAxis == 1)
+      dx = 0;
+    else
+      dy = 0;
+  }
 
   // 3x3 lookup table indexed by [dy + 1][dx + 1], matching CreatiVision
   // active-low direction bitmasks (bits 0..6):
@@ -98,10 +108,10 @@ void CheckCvKeysDown( int KeySymbol )
 
         case SDLK_1:         s_joyBtn2 = true; updateLeftJoyFromKeyboard(); break;
 
-        case SDLK_DOWN:      s_joyDown = true; updateLeftJoyFromKeyboard(); break;
-        case SDLK_UP:        s_joyUp = true; updateLeftJoyFromKeyboard(); break;
-        case SDLK_LEFT:      s_joyLeft = true; updateLeftJoyFromKeyboard(); break;
-        case SDLK_RIGHT:     s_joyRight = true; updateLeftJoyFromKeyboard(); break;
+        case SDLK_DOWN:      s_joyDown = true; s_lastJoyAxis = 1; updateLeftJoyFromKeyboard(); break;
+        case SDLK_UP:        s_joyUp = true; s_lastJoyAxis = 1; updateLeftJoyFromKeyboard(); break;
+        case SDLK_LEFT:      s_joyLeft = true; s_lastJoyAxis = 0; updateLeftJoyFromKeyboard(); break;
+        case SDLK_RIGHT:     s_joyRight = true; s_lastJoyAxis = 0; updateLeftJoyFromKeyboard(); break;
 
 
         //case SDLK_LEFTBRACKET:     RightKeys&=0xcf; break;

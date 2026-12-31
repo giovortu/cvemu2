@@ -28,7 +28,7 @@ if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     endif()
 endif()
 
-project(CreatiVemu2 VERSION 1.0.0 LANGUAGES CXX)
+project(CreatiVemu2 VERSION 1.1.0 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)

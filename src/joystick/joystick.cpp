@@ -1,6 +1,8 @@
 //****************************************************************************************
 //
-// CvEmu2 - USB / Bluetooth Gamepad & Joystick support (SDL_GameController + SDL_Joystick)
+// CvEmu2 - Full 16-way CreatiVision USB / Bluetooth Gamepad & Joystick emulation
+//          (SDL_GameController + SDL_Joystick, with optional 4-way mode for strict
+//           4-way ROMs such as Planet Defender and Deep Sea Adventure)
 //
 //****************************************************************************************
 
@@ -16,6 +18,52 @@ extern int LeftKeys;
 extern int LeftJoy;
 extern int RightJoy;
 
+// Native 16-direction CreatiVision joystick active-high switch masks (bits 0..6),
+// directly matching Biosdsw.rom $FBB2..$FBC1 (entry = mask << 1).
+const int kCvJoy16LowBits[16] = {
+    0x42, //  0: SSW
+    0x02, //  1: S
+    0x03, //  2: SSE
+    0x07, //  3: SE
+    0x05, //  4: ESE
+    0x04, //  5: E
+    0x44, //  6: ENE
+    0x4c, //  7: NE
+    0x48, //  8: NNE
+    0x08, //  9: N
+    0x18, // 10: NNW
+    0x38, // 11: NW
+    0x30, // 12: WNW
+    0x20, // 13: W
+    0x60, // 14: WSW
+    0x62  // 15: SW
+};
+
+int CvJoy_DirFromVector(float x, float y, float deadzone, bool fourWay)
+{
+  float dist = std::sqrt(x * x + y * y);
+  if (dist < deadzone)
+    return -1;
+
+  // Screen/gamepad coords: +x = Right, +y = Down.
+  // atan2(x, y) gives 0 at South (Down), +pi/2 at East (Right),
+  // +/-pi at North (Up), -pi/2 at West (Left).
+  double angle = std::atan2(static_cast<double>(x), static_cast<double>(y));
+  if (angle < 0.0)
+    angle += 2.0 * M_PI;
+
+  if (fourWay)
+  {
+    const double sector4 = (2.0 * M_PI) / 4.0;
+    int q = static_cast<int>(std::floor((angle + sector4 * 0.5) / sector4)) & 3;
+    return (q * 4 + 1) & 15; // 1=S, 5=E, 9=N, 13=W
+  }
+
+  const double sector16 = (2.0 * M_PI) / 16.0;
+  int step = static_cast<int>(std::floor((angle + sector16 * 0.5) / sector16)) & 15;
+  return (step + 1) & 15; // 1=S, 2=SSE, 3=SE, ..., 0=SSW
+}
+
 namespace
 {
 
@@ -29,14 +77,6 @@ constexpr int kTriggerThreshold = 16000;
 constexpr int kLeftKeyBBits = 0x06;
 constexpr int kRightJoySpaceBits = 0x0c;
 
-// 8-direction CreatiVision joystick active-low bitmasks (bits 0..6).
-// Index 0 = Down (+90 deg), proceeding counterclockwise in 45-deg steps:
-//   0: D (0x02), 1: DR (0x07), 2: R (0x04), 3: UR (0x4c),
-//   4: U (0x08), 5: UL (0x38), 6: L (0x20), 7: DL (0x62).
-static const int kJoy8LowBits[8] = {
-    0x02, 0x07, 0x04, 0x4c,
-    0x08, 0x38, 0x20, 0x62};
-
 struct PadState
 {
   SDL_GameController *controller = nullptr;
@@ -48,6 +88,7 @@ struct PadState
   bool dpadDown = false;
   bool dpadLeft = false;
   bool dpadRight = false;
+  int lastDpadAxis = 0; // 0 = horizontal last pressed, 1 = vertical last pressed
   Uint8 hat = SDL_HAT_CENTERED;
   bool btn1A = false;
   bool btn1R1 = false;
@@ -61,6 +102,7 @@ struct PadState
 
 PadState g_pads[kMaxPads];
 bool g_portsSwapped = false;
+bool g_fourWayMode = true;
 int g_appliedLeftJoy = 0;
 int g_appliedRightJoy = 0;
 int g_appliedLeftKeys = 0;
@@ -86,6 +128,14 @@ int computePadJoyBits(const PadState &p)
 
   if (dx != 0 || dy != 0)
   {
+    if (g_fourWayMode && dx != 0 && dy != 0)
+    {
+      if (p.lastDpadAxis == 1)
+        dx = 0;
+      else
+        dy = 0;
+    }
+
     static const int kDirLowBits[3][3] = {
         {0x38, 0x08, 0x4c},
         {0x20, 0x00, 0x04},
@@ -95,18 +145,12 @@ int computePadJoyBits(const PadState &p)
   }
   else
   {
-    float fx = static_cast<float>(p.axisX);
-    float fy = static_cast<float>(p.axisY);
-    float dist = std::sqrt(fx * fx + fy * fy);
-    if (dist >= kAnalogDeadzone)
-    {
-      double angle = std::atan2(static_cast<double>(fx), static_cast<double>(fy));
-      if (angle < 0.0)
-        angle += 2.0 * M_PI;
-      const double sector = (2.0 * M_PI) / 8.0;
-      int dir = static_cast<int>(std::floor((angle + sector * 0.5) / sector)) & 7;
-      dirLowBits = kJoy8LowBits[dir];
-    }
+    int dir16 = CvJoy_DirFromVector(static_cast<float>(p.axisX),
+                                    static_cast<float>(p.axisY),
+                                    kAnalogDeadzone,
+                                    g_fourWayMode);
+    if (dir16 >= 0)
+      dirLowBits = kCvJoy16LowBits[dir16];
   }
 
   int bits = dirLowBits;
@@ -170,6 +214,7 @@ void clearPadInputs(PadState &p)
   p.dpadDown = false;
   p.dpadLeft = false;
   p.dpadRight = false;
+  p.lastDpadAxis = 0;
   p.hat = SDL_HAT_CENTERED;
   p.btn1A = false;
   p.btn1R1 = false;
@@ -301,6 +346,17 @@ bool Gamepad_ArePortsSwapped(void)
   return g_portsSwapped;
 }
 
+void Gamepad_SetFourWayMode(bool enabled)
+{
+  g_fourWayMode = enabled;
+  applyAllPads();
+}
+
+bool Gamepad_IsFourWayMode(void)
+{
+  return g_fourWayMode;
+}
+
 int Gamepad_ConnectedCount(void)
 {
   int n = 0;
@@ -374,15 +430,23 @@ bool Gamepad_HandleEvent(const SDL_Event &ev, GamepadAction *outAction)
     {
     case SDL_CONTROLLER_BUTTON_DPAD_UP:
       p.dpadUp = pressed;
+      if (pressed)
+        p.lastDpadAxis = 1;
       break;
     case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
       p.dpadDown = pressed;
+      if (pressed)
+        p.lastDpadAxis = 1;
       break;
     case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
       p.dpadLeft = pressed;
+      if (pressed)
+        p.lastDpadAxis = 0;
       break;
     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
       p.dpadRight = pressed;
+      if (pressed)
+        p.lastDpadAxis = 0;
       break;
     case SDL_CONTROLLER_BUTTON_A:
       p.btn1A = pressed;
@@ -447,7 +511,13 @@ bool Gamepad_HandleEvent(const SDL_Event &ev, GamepadAction *outAction)
       return false;
     if (ev.jhat.hat != 0)
       return false;
-    g_pads[slot].hat = ev.jhat.value;
+    Uint8 prev = g_pads[slot].hat;
+    Uint8 next = ev.jhat.value;
+    if (((next & (SDL_HAT_UP | SDL_HAT_DOWN)) != 0) && ((prev & (SDL_HAT_UP | SDL_HAT_DOWN)) == 0))
+      g_pads[slot].lastDpadAxis = 1;
+    else if (((next & (SDL_HAT_LEFT | SDL_HAT_RIGHT)) != 0) && ((prev & (SDL_HAT_LEFT | SDL_HAT_RIGHT)) == 0))
+      g_pads[slot].lastDpadAxis = 0;
+    g_pads[slot].hat = next;
     applyAllPads();
     return true;
   }

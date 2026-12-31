@@ -2,6 +2,7 @@
 #include "../font/font.h"
 #include "../include/defs.h"
 #include "../cpu/cpu6502.h"
+#include "../joystick/joystick.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,7 +40,7 @@ struct ActiveFinger
   SDL_FingerID id = 0;
   TouchKind kind = TOUCH_NONE;
   int sdlKey = 0;
-  int joyMask = -1; // -1 = centered, 0..7 = 8-way CreatiVision direction
+  int joyMask = -1; // -1 = centered, 0..15 = native 16-way CreatiVision direction
 };
 
 struct KeyDef
@@ -102,16 +103,6 @@ struct ControlGeometry
   SDL_Rect resetBtnRect = {0, 0, 0, 0};
 };
 
-// 8-direction CreatiVision joystick active-low bitmasks (bits 0..6).
-// Index 0 = Down (+90 deg), proceeding counterclockwise in 45-deg steps:
-//   0: D  (1)     = 0x02,  1: DR (0+1+2) = 0x07,
-//   2: R  (2)     = 0x04,  3: UR (2+3+6) = 0x4c,
-//   4: U  (3)     = 0x08,  5: UL (3+4+5) = 0x38,
-//   6: L  (5)     = 0x20,  7: DL (1+5+6) = 0x62.
-static const int kJoy8LowBits[8] = {
-    0x02, 0x07, 0x04, 0x4c,
-    0x08, 0x38, 0x20, 0x62};
-
 constexpr int kMaxFingers = 10;
 ActiveFinger g_fingers[kMaxFingers];
 TouchLayoutConfig g_cfg;
@@ -122,7 +113,7 @@ SDL_Surface *g_leftKbdBmp = nullptr;
 bool g_inLayoutEditor = false;
 bool g_suppressed = false;
 int g_appliedJoyLowBits = 0;
-int g_activeJoyDir = -1; // -1 = centered, 0..7 = 8-way direction
+int g_activeJoyDir = -1; // -1 = centered, 0..15 = native 16-way direction
 float g_joyKnobDx = 0.0f;
 float g_joyKnobDy = 0.0f;
 
@@ -681,7 +672,7 @@ void applyCombinedJoyMask()
     if (g_fingers[i].active && g_fingers[i].kind == TOUCH_JOY && g_fingers[i].joyMask >= 0)
     {
       activeDir = g_fingers[i].joyMask;
-      combinedLowBits |= kJoy8LowBits[activeDir & 7];
+      combinedLowBits |= kCvJoy16LowBits[activeDir & 15];
     }
   }
 
@@ -712,19 +703,10 @@ int computeJoyMaskFromOffset(int dx, int dy, int radius, float &outNormDx, float
   }
 
   float deadzone = std::max(2.0f, maxR * 0.05f);
-  if (dist < deadzone)
-    return -1;
-
-  // Screen coords: +x is Right (0 deg), +y is Down (+90 deg).
-  // Angle from Down (+y) going counterclockwise towards Right (+x):
-  // atan2(dx, dy) gives 0 at Down, +pi/2 at Right, +-pi at Up, -pi/2 at Left.
-  double angle = std::atan2(static_cast<double>(dx), static_cast<double>(dy));
-  if (angle < 0.0)
-    angle += 2.0 * M_PI;
-
-  const double sector = (2.0 * M_PI) / 8.0;
-  int dir = static_cast<int>(std::floor((angle + sector * 0.5) / sector)) & 7;
-  return dir;
+  return CvJoy_DirFromVector(static_cast<float>(dx),
+                             static_cast<float>(dy),
+                             deadzone,
+                             Gamepad_IsFourWayMode());
 }
 
 int hitTestKeyboardKey(const ControlGeometry &g, int px, int py)
@@ -863,12 +845,14 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
                       {jcx - g.joyRadius + 16, jcy - 1, (g.joyRadius - 16) * 2, 2}, 145, 175, 215, 50);
         fillAlphaRect(g_cache.joyBaseSurf,
                       {jcx - 1, jcy - g.joyRadius + 16, 2, (g.joyRadius - 16) * 2}, 145, 175, 215, 50);
-        for (int d = 0; d < 8; ++d)
+        for (int d = 0; d < 16; ++d)
         {
-          double ang = d * (2.0 * M_PI / 8.0);
+          double ang = ((d - 1) & 15) * (2.0 * M_PI / 16.0);
           int tx = jcx + static_cast<int>(std::sin(ang) * (g.joyRadius - 14));
           int ty = jcy + static_cast<int>(std::cos(ang) * (g.joyRadius - 14));
-          int pr = (d % 2 == 0) ? std::max(4, g.joyRadius / 34) : std::max(3, g.joyRadius / 46);
+          int pr = ((d & 3) == 1) ? std::max(4, g.joyRadius / 34)
+                                  : (((d & 1) == 1) ? std::max(3, g.joyRadius / 46)
+                                                    : std::max(2, g.joyRadius / 64));
           bool active = (g_activeJoyDir == d);
           drawAlphaCircle(g_cache.joyBaseSurf, tx, ty, active ? pr + 2 : pr,
                           active ? 90 : 150, active ? 225 : 175, active ? 255 : 210, active ? 240 : 120);
@@ -1067,12 +1051,14 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
   // Subtle crosshairs + 8-direction perimeter pips inside joystick
   fillAlphaRect(dst, {g.joyCx - g.joyRadius + 16, g.joyCy - 1, (g.joyRadius - 16) * 2, 2}, 145, 175, 215, 50);
   fillAlphaRect(dst, {g.joyCx - 1, g.joyCy - g.joyRadius + 16, 2, (g.joyRadius - 16) * 2}, 145, 175, 215, 50);
-  for (int d = 0; d < 8; ++d)
+  for (int d = 0; d < 16; ++d)
   {
-    double ang = d * (2.0 * M_PI / 8.0);
+    double ang = ((d - 1) & 15) * (2.0 * M_PI / 16.0);
     int tx = g.joyCx + static_cast<int>(std::sin(ang) * (g.joyRadius - 14));
     int ty = g.joyCy + static_cast<int>(std::cos(ang) * (g.joyRadius - 14));
-    int pr = (d % 2 == 0) ? std::max(4, g.joyRadius / 34) : std::max(3, g.joyRadius / 46);
+    int pr = ((d & 3) == 1) ? std::max(4, g.joyRadius / 34)
+                            : (((d & 1) == 1) ? std::max(3, g.joyRadius / 46)
+                                              : std::max(2, g.joyRadius / 64));
     bool active = (g_activeJoyDir == d);
     drawAlphaCircle(dst, tx, ty, active ? pr + 2 : pr,
                     active ? 90 : 150, active ? 225 : 175, active ? 255 : 210, active ? 240 : 120);
