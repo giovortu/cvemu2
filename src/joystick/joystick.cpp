@@ -296,6 +296,17 @@ void closeDeviceById(SDL_JoystickID id)
   if (p.joystick)
     SDL_JoystickClose(p.joystick);
   p = PadState{};
+
+  // Promote slot 1 to slot 0 if slot 0 disconnected (e.g. a Bluetooth gamepad
+  // such as Stadia reconnecting under a new Android deviceId before SDL removes
+  // the stale deviceId), so a lone controller never gets stranded on RightJoy (P2).
+  if (slot == 0 && (g_pads[1].controller != nullptr || g_pads[1].joystick != nullptr))
+  {
+    g_pads[0] = g_pads[1];
+    g_pads[1] = PadState{};
+    SDL_Log("Gamepad slot 1 promoted to slot 0 (id=%d)", static_cast<int>(g_pads[0].instanceId));
+  }
+
   applyAllPads();
   SDL_Log("Gamepad slot %d closed (id=%d)", slot, static_cast<int>(id));
 }
@@ -304,6 +315,7 @@ void closeDeviceById(SDL_JoystickID id)
 
 void Gamepad_Init(void)
 {
+  g_portsSwapped = false;
   g_appliedLeftJoy = 0;
   g_appliedRightJoy = 0;
   g_appliedLeftKeys = 0;

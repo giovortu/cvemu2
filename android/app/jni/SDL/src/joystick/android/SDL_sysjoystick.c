@@ -66,6 +66,7 @@ static SDL_joylist_item *JoystickByDeviceId(int device_id);
 static SDL_joylist_item *SDL_joylist = NULL;
 static SDL_joylist_item *SDL_joylist_tail = NULL;
 static int numjoysticks = 0;
+static Uint32 detect_timeout = 0;
 
 /* Function to convert Android keyCodes into SDL ones.
  * This code manipulation is done to get a sequential list of codes.
@@ -464,6 +465,7 @@ static void ANDROID_JoystickDetect(void);
 
 static int ANDROID_JoystickInit(void)
 {
+    detect_timeout = 0;
     ANDROID_JoystickDetect();
 
     if (SDL_GetHintBoolean(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, SDL_TRUE)) {
@@ -480,13 +482,14 @@ static int ANDROID_JoystickGetCount(void)
 
 static void ANDROID_JoystickDetect(void)
 {
-    /* Support for device connect/disconnect is API >= 16 only,
-     * so we poll every three seconds
-     * Ref: http://developer.android.com/reference/android/hardware/input/InputManager.InputDeviceListener.html
+    /* Support for device connect/disconnect is API >= 16 only.
+     * Reset detect_timeout on init/quit so warm Android Activity relaunches
+     * (where SDL_GetTicks() resets to 0) poll immediately.
      */
-    static Uint32 timeout = 0;
-    if (!timeout || SDL_TICKS_PASSED(SDL_GetTicks(), timeout)) {
-        timeout = SDL_GetTicks() + 3000;
+    Uint32 now = SDL_GetTicks();
+    if (!detect_timeout || SDL_TICKS_PASSED(now, detect_timeout)) {
+        Uint32 next = now + 500;
+        detect_timeout = next ? next : 1;
         Android_JNI_PollInputDevices();
     }
 }
@@ -519,9 +522,11 @@ static SDL_joylist_item *JoystickByDeviceId(int device_id)
         item = item->next;
     }
 
-    /* Joystick not found, try adding it */
+    /* Joystick not found, poll Android InputDevices immediately and rescan */
+    detect_timeout = 0;
     ANDROID_JoystickDetect();
 
+    item = SDL_joylist;
     while (item) {
         if (item->device_id == device_id) {
             return item;
@@ -657,6 +662,7 @@ static void ANDROID_JoystickClose(SDL_Joystick *joystick)
 
 static void ANDROID_JoystickQuit(void)
 {
+    detect_timeout = 0;
 /* We don't have any way to scan for joysticks at init, so don't wipe the list
  * of joysticks here in case this is a reinit.
  */
