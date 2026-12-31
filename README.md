@@ -126,14 +126,14 @@ Two Gradle `platform` flavors are provided:
   ```bash
   cd android
   ./gradlew assembleMobileDebug
-  adb install -r app/build/outputs/apk/mobile/debug/app-mobile-debug.apk
+  adb install -r app/build/outputs/apk/mobile/debug/cvemu2-mobile-debug.apk
   ```
 - **Android TV (`org.creativemu.cvemu2.tv`)**: dedicated Leanback package (`CreatiVemu2 TV`) with 320x180 TV banner, touch controls disabled, TV remote navigation (`SDL_HINT_TV_REMOTE_AS_JOYSTICK=0` so Bluetooth gamepads claim Player 1), controller-navigable ROM browser and pause menu, and a 4x10 gamepad virtual CreatiVision keypad.
   ```bash
   cd android
   ./gradlew assembleTvRelease
   # Sign with apksigner and install onto an Android TV / Google TV device:
-  adb install -r app-tv-release.apk
+  adb install -r cvemu2-tv-release.apk
   # Optional: push custom ROMs onto the TV device
   adb push mygame.rom /sdcard/Android/data/org.creativemu.cvemu2.tv/files/roms/
   ```

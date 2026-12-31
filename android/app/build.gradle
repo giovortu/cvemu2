@@ -6,6 +6,10 @@ if (buildAsApplication) {
     apply plugin: 'com.android.library'
 }
 
+base {
+    archivesName = "cvemu2"
+}
+
 android {
     if (buildAsApplication) {
         namespace "org.creativemu.cvemu2"
@@ -19,8 +23,8 @@ android {
         }
         minSdkVersion 21
         targetSdkVersion 34
-        versionCode 4
-        versionName "1.1"
+        versionCode 5
+        versionName "1.2"
 
         externalNativeBuild {
             cmake {
