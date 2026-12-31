@@ -26,11 +26,84 @@
 //
 //************************************************************************
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
 #include "cvmemory.h"
+#include "../joystick/joystick.h"
+
+namespace
+{
+
+uint32_t computeCrc32(const BYTE *data, size_t size)
+{
+   uint32_t crc = 0xFFFFFFFFu;
+   for (size_t i = 0; i < size; ++i)
+   {
+      crc ^= static_cast<uint32_t>(data[i]);
+      for (int bit = 0; bit < 8; ++bit)
+         crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+   }
+   return ~crc;
+}
+
+bool containsBytes(const BYTE *haystack, size_t haystackLen, const BYTE *needle, size_t needleLen)
+{
+   if (needleLen == 0 || haystackLen < needleLen)
+      return false;
+   const size_t limit = haystackLen - needleLen;
+   for (size_t i = 0; i <= limit; ++i)
+   {
+      if (haystack[i] == needle[0] && memcmp(haystack + i, needle, needleLen) == 0)
+         return true;
+   }
+   return false;
+}
+
+} // namespace
+
+bool CvRom_NeedsFourWayJoystick(const BYTE *rom, size_t size)
+{
+   if (rom == NULL || size == 0)
+      return false;
+
+   // Known CreatiVision ROMs whose 6502 joystick handlers explicitly discard the
+   // four exact 45-degree BIOS direction codes (3=SE, 7=NE, 11=NW, 15=SW), which
+   // causes 4-switch D-Pads and keyboard arrows to stall whenever two directions
+   // overlap.
+   const uint32_t crc = computeCrc32(rom, size);
+   static const uint32_t kStrictFourWayCrcs[] = {
+       0x4457C7B3u, // original/planetd.rom
+       0xF42C5C62u, // new/PLANET6F.rom
+       0x2E0DDD86u, // original/deepsea.rom
+       0x10E2A93Fu, // new/DEEPS6F.rom
+       0x14179570u, // original/chopper.rom
+       0x3618B415u, // original/locomot.rom
+       0xDB3D50B2u, // original/policej.rom
+       0x81A9257Du, // original/airsea.rom
+   };
+   for (uint32_t known : kStrictFourWayCrcs)
+   {
+      if (crc == known)
+         return true;
+   }
+
+   // Bytecode signature fallback for alternate/patched dumps of the same six
+   // strict 4-way BIOS $11 joystick decoders.
+   static const BYTE kSigPlanetDeepSea[] = {0xB5, 0x11, 0xF0, 0x47, 0xAA, 0x29, 0x03, 0x49, 0x03};
+   static const BYTE kSigChopper[] = {0xA5, 0x11, 0x29, 0x0F, 0xC9, 0x00, 0xF0, 0x2F, 0xC9, 0x01};
+   static const BYTE kSigLocomot[] = {0xB5, 0x11, 0xF0, 0x1E, 0x29, 0x0F, 0xC9, 0x03, 0x90, 0x1C};
+   static const BYTE kSigPolicej[] = {0xB5, 0x11, 0x29, 0x0F, 0x95, 0x11, 0xF0, 0x34, 0xC9, 0x03};
+   static const BYTE kSigAirSea[] = {0xB5, 0x11, 0xF0, 0x1E, 0x29, 0x0F, 0x95, 0x11, 0xC9, 0x03};
+
+   return containsBytes(rom, size, kSigPlanetDeepSea, sizeof(kSigPlanetDeepSea)) ||
+          containsBytes(rom, size, kSigChopper, sizeof(kSigChopper)) ||
+          containsBytes(rom, size, kSigLocomot, sizeof(kSigLocomot)) ||
+          containsBytes(rom, size, kSigPolicej, sizeof(kSigPolicej)) ||
+          containsBytes(rom, size, kSigAirSea, sizeof(kSigAirSea));
+}
 
 int loadRom(const char *Filename, BYTE *Rom, size_t MaxSize)
 {
@@ -255,6 +328,7 @@ int createCvMemory(BYTE *Memory, const char *BiosFile, const char *RomFile)
       return 0;
    }
 
+   Gamepad_SetFourWayMode(CvRom_NeedsFourWayJoystick(Rom.data(), static_cast<size_t>(RomSize)));
    return 1;
 
 } // Fine Costruttore di memoria

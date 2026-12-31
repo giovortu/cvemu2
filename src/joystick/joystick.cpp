@@ -102,7 +102,7 @@ struct PadState
 
 PadState g_pads[kMaxPads];
 bool g_portsSwapped = false;
-bool g_fourWayMode = true;
+bool g_fourWayMode = false;
 int g_appliedLeftJoy = 0;
 int g_appliedRightJoy = 0;
 int g_appliedLeftKeys = 0;

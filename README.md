@@ -16,7 +16,7 @@ Builds from a single C++ source tree in `src/` for Linux, Windows, Android (Mobi
 
 ### Keyboard and Gamepad
 
-- **Joystick (4-way default / 16-way toggle)**: Arrow keys or USB/Bluetooth gamepad (defaults to `JOYSTICK: 4-WAY` so strict 4-way games like `planetd.rom` and `deepsea.rom` never hit diagonal dead zones; toggle `JOYSTICK: 16-WAY` in the in-app menu for native 16-direction CreatiVision `$FBB2..$FBC1` diagonals in games like `chopper.rom` or `airsea.rom`). A second connected controller maps to `RightJoy` (P1/P2 can be swapped from the in-app menu).
+- **Joystick (auto 4-way / 16-way per ROM + manual override)**: Arrow keys or USB/Bluetooth gamepad automatically select `JOYSTICK: 4-WAY` for strict 4-way ROMs that discard exact 45-degree BIOS codes (`planetd.rom`, `deepsea.rom`, `chopper.rom`, `locomot.rom`, `policej.rom`, `airsea.rom` and their variants) and `JOYSTICK: 16-WAY` for 8-way/homebrew ROMs (`soccer.rom`, `tennis.rom`, `basic.rom`, `impetus32k.rom`, `ruptus.rom`, etc.), with a live manual override in the Pause Menu. On Android TV, the remote `DPAD_CENTER` button also maps to Fire 1 in-game while remaining Confirm in menus. A second connected controller maps to `RightJoy` (P1/P2 can be swapped from the in-app menu).
 - **Fire 1**: `Left Ctrl` or Gamepad `A` / `R1`.
 - **Fire 2**: `1` or Gamepad `B` / `X` / `L1`.
 - **Gamepad Quick Keys**: `Y` sends CreatiVision key `B`, `R2` sends `SPACE`, `Start` (`Menu`) opens the in-app menu, `Back` (`Options` / `Select`) or `L2` opens the 4x10 Virtual CreatiVision Keypad, and `L1 + R1 + Back` triggers Soft Reset (NMI).
