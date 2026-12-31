@@ -630,6 +630,7 @@ void FreeEmu(void)
 {
   Menu_Shutdown();
   TouchControls_Shutdown();
+  Keyboard_ReleaseAll();
   Gamepad_Shutdown();
 
   if (s_audioDeviceOpen)
@@ -1242,6 +1243,7 @@ void CheckEvents(void)
 #ifdef __EMSCRIPTEN__
         break;
 #elif defined(__ANDROID__)
+        Keyboard_ReleaseAll();
         Gamepad_ReleaseAll();
         sMenu = !sMenu;
         ShowMenu();
@@ -1256,6 +1258,7 @@ void CheckEvents(void)
 #ifdef __EMSCRIPTEN__
         break;
 #elif defined(__ANDROID__)
+        Keyboard_ReleaseAll();
         Gamepad_ReleaseAll();
         sMenu = !sMenu;
         ShowMenu();
@@ -1269,6 +1272,7 @@ void CheckEvents(void)
 #ifdef __EMSCRIPTEN__
         break;
 #else
+        Keyboard_ReleaseAll();
         Gamepad_ReleaseAll();
         sMenu = !sMenu;
         ShowMenu();
@@ -1339,12 +1343,14 @@ void CheckEvents(void)
 #ifndef __EMSCRIPTEN__
       if (action == GAMEPAD_ACTION_MENU)
       {
+        Keyboard_ReleaseAll();
         Gamepad_ReleaseAll();
         sMenu = true;
         ShowMenu();
       }
       else if (action == GAMEPAD_ACTION_KEYPAD)
       {
+        Keyboard_ReleaseAll();
         Gamepad_ReleaseAll();
         ShowVirtualKeypad();
       }
@@ -1358,6 +1364,7 @@ void CheckEvents(void)
     }
 
     case SDL_APP_WILLENTERBACKGROUND:
+      Keyboard_ReleaseAll();
       Gamepad_ReleaseAll();
       TouchControls_ReleaseAll();
       SDL_PauseAudio(1);

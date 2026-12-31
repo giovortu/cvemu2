@@ -104,7 +104,8 @@ void CheckCvKeysDown( int KeySymbol )
 
         case SDLK_BACKSPACE: LeftKeys&=0xf6; break; // tasto <-
 
-        case SDLK_LCTRL:     s_joyBtn1 = true; updateLeftJoyFromKeyboard(); break;
+        case SDLK_LCTRL:
+        case SDLK_SELECT:    s_joyBtn1 = true; updateLeftJoyFromKeyboard(); break;
 
         case SDLK_1:         s_joyBtn2 = true; updateLeftJoyFromKeyboard(); break;
 
@@ -179,7 +180,8 @@ void CheckCvKeysUp( int KeySymbol )
 
         case SDLK_BACKSPACE: LeftKeys|=~0xf6; break; // tasto <-
 
-        case SDLK_LCTRL:     s_joyBtn1 = false; updateLeftJoyFromKeyboard(); break;
+        case SDLK_LCTRL:
+        case SDLK_SELECT:    s_joyBtn1 = false; updateLeftJoyFromKeyboard(); break;
 
         case SDLK_1:         s_joyBtn2 = false; updateLeftJoyFromKeyboard(); break;
 
@@ -219,4 +221,15 @@ void CheckCvKeysUp( int KeySymbol )
         //case SDLK_TAB:       RightJoy |=~0x7f; break;
 
        default: break; }
-} 
+}
+
+void Keyboard_ReleaseAll( void )
+{
+  s_joyUp = false;
+  s_joyDown = false;
+  s_joyLeft = false;
+  s_joyRight = false;
+  s_joyBtn1 = false;
+  s_joyBtn2 = false;
+  updateLeftJoyFromKeyboard();
+}

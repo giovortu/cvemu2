@@ -22,4 +22,6 @@
 
 void CheckCvKeysDown( int KeySymbol );
 
-void CheckCvKeysUp( int KeySymbol ); 
+void CheckCvKeysUp( int KeySymbol );
+
+void Keyboard_ReleaseAll( void );

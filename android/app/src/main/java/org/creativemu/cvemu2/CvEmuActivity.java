@@ -5,6 +5,8 @@ import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
@@ -38,6 +40,36 @@ public class CvEmuActivity extends SDLActivity {
         extractAssetsIfNeeded();
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // SDL2's Android_OnPadDown() intercepts SOURCE_DPAD devices (such as
+        // Android TV remotes) even when SDL_HINT_TV_REMOTE_AS_JOYSTICK=0 and
+        // remaps KEYCODE_DPAD_CENTER -> SDL_CONTROLLER_BUTTON_A -> SDL_SCANCODE_RETURN.
+        // Bypass that remap for non-gamepad devices so DPAD_CENTER reaches SDL as
+        // SDLK_SELECT (menu confirm in modal UI, Fire 1 in-game) without breaking
+        // SDLK_RETURN (CreatiVision RETURN / Virtual Keypad CR).
+        if (!SDLActivity.mBrokenLibraries && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER) {
+            InputDevice dev = InputDevice.getDevice(event.getDeviceId());
+            int sources = (dev != null) ? dev.getSources() : event.getSource();
+            boolean isGamepad =
+                ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) ||
+                ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0);
+            if (!isGamepad) {
+                int action = event.getAction();
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_DPAD_CENTER);
+                    }
+                    return true;
+                } else if (action == KeyEvent.ACTION_UP) {
+                    SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_DPAD_CENTER);
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     private void extractAssetsIfNeeded() {
