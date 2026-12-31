@@ -27,6 +27,7 @@ android/app/.externalNativeBuild/
 android/local.properties
 android/.idea/
 *.apk
+*.apk.idsig
 *.aab
 *.ap_
 *.dex

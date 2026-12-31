@@ -21,7 +21,8 @@
 //****************************************************************************************
 
 
-#define PROGRAMRELEASE "0.3.0-beta"
+#include "include/version.h"
+#define PROGRAMRELEASE CVEMU_VERSION
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -187,6 +188,7 @@ static void EmulateOneFrame(void)
       irq6502();
     if (Vdp->Line == 0)
     {
+      Menu_StepVirtualKeyPulse();
       ProduceFrameAudio();
       RenderScreen();
       break;
@@ -320,6 +322,38 @@ extern "C"
 
 int main(int argc, char *argv[])
 {
+  // Reset all session globals so Android warm-process relaunches (where
+  // libmain.so stays loaded after SDL_main returns) always start clean.
+  done = false;
+  sMenu = false;
+  Paused = false;
+  fullscreen = false;
+  RomName[0] = '\0';
+  snprintf(BiosName, sizeof(BiosName), "%s", "bios/Biosdsw.rom");
+  LeftKeys = 0xff;
+  LeftJoy = 0xff;
+  RightKeys = 0xff;
+  RightJoy = 0xff;
+  audio_enabled = true;
+  audio_volume = 1.0f;
+  s_audioDeviceOpen = false;
+  s_lastAudioCbTicks = 0;
+  audio_write_pos = 0;
+  audio_read_pos = 0;
+  Screen = NULL;
+  WindowSurface = NULL;
+  RealWindowSurface = NULL;
+  CvScreen = NULL;
+  Menu = NULL;
+  font = NULL;
+  fontDark = NULL;
+  memset(&Vdp_obj, 0, sizeof(Vdp_obj));
+  Vdp = &Vdp_obj;
+#ifndef __EMSCRIPTEN__
+  s_screenshotPath[0] = '\0';
+  s_screenshotFrames = 260;
+#endif
+
 #ifdef __ANDROID__
   const char *androidStorage = SDL_AndroidGetExternalStoragePath();
   if (androidStorage && *androidStorage)
@@ -487,6 +521,7 @@ int main(int argc, char *argv[])
 
       if (Vdp->Line == 0)
       {
+        Menu_StepVirtualKeyPulse();
 
 #ifdef CHECK_FPS
         // --- VBlank FPS counter ---
@@ -593,29 +628,64 @@ int main(int argc, char *argv[])
 
 void FreeEmu(void)
 {
+  Menu_Shutdown();
+  TouchControls_Shutdown();
+  Gamepad_Shutdown();
+
+  if (s_audioDeviceOpen)
+  {
+    SDL_CloseAudio();
+    s_audioDeviceOpen = false;
+  }
+  s_lastAudioCbTicks = 0;
+
   //******************************
   // Distruggo le superfici SDL
   //******************************
 
   if (WindowSurface)
+  {
     SDL_FreeSurface(WindowSurface);
+    WindowSurface = NULL;
+  }
   if (CvScreen)
+  {
     SDL_FreeSurface(CvScreen);
+    CvScreen = NULL;
+  }
   if (Menu)
+  {
     SDL_FreeSurface(Menu);
+    Menu = NULL;
+  }
+  RealWindowSurface = NULL;
+  if (Screen)
+  {
+    SDL_DestroyWindow(Screen);
+    Screen = NULL;
+  }
 
   //******************************
   // Elimino il font usato
   //******************************
 
   if (font)
+  {
     freeFont(font);
+    font = NULL;
+  }
+  if (fontDark)
+  {
+    freeFont(fontDark);
+    fontDark = NULL;
+  }
 
   if (Vdp)
+  {
     Trash9918(Vdp);
-  // Vdp, VdpRam, cvMemory are now static/stack-allocated — no delete needed.
-
-  Gamepad_Shutdown();
+    memset(&Vdp_obj, 0, sizeof(Vdp_obj));
+  }
+  // Vdp, VdpRam, cvMemory are static/stack-allocated — no delete needed.
 
   SDL_Quit();
 
@@ -633,6 +703,12 @@ void InitScreen(void)
   //************************************
   // Initializzo SDL
   //************************************
+#ifdef __ANDROID__
+  // Keep Android TV remotes as keyboard input (DPAD/SELECT/BACK/MENU) so
+  // Bluetooth gamepads (e.g. Google Stadia) claim Player 1 (LeftJoy) slot 0.
+  SDL_SetHint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0");
+  SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) < 0)
   {
     sprintf(msg, "Couldn't initialize SDL video and timer: %s\n", SDL_GetError());
@@ -679,11 +755,11 @@ void InitScreen(void)
 
 // Setta la caption della finestra
 #ifdef WINDOWS
-  SDL_SetWindowTitle(Screen, "CreatiVemu2 for Windows");
+  SDL_SetWindowTitle(Screen, "CreatiVemu2 v" CVEMU_VERSION " for Windows");
 #elif defined(__EMSCRIPTEN__)
-  SDL_SetWindowTitle(Screen, "CreatiVemu2 Web");
+  SDL_SetWindowTitle(Screen, "CreatiVemu2 Web v" CVEMU_VERSION);
 #else
-  SDL_SetWindowTitle(Screen, "CreatiVemu2 for Linux");
+  SDL_SetWindowTitle(Screen, "CreatiVemu2 v" CVEMU_VERSION " for Linux");
 #endif
 
   SetupScreen();
@@ -1033,7 +1109,8 @@ int CheckCmdLine(int argc, char **argv)
   {
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)
     {
-      printf("\nCreatiVemu2 v0.5-beta - CreatiVision / Dick Smith Wizard emulator\n\n");
+      printf("\nCreatiVemu2 v%s - CreatiVision / Dick Smith Wizard emulator\n", CVEMU_VERSION);
+      printf("By %s (%s)\n\n", CVEMU_AUTHOR, CVEMU_WEBSITE);
       printf("Usage:\n");
       printf("  %s romname [biosname]\n\n", argv[0]);
       printf("Arguments:\n");
@@ -1162,8 +1239,26 @@ void CheckEvents(void)
       switch (KeySymbol)
       {
       case SDLK_ESCAPE:
-      case SDLK_AC_BACK:
 #ifdef __EMSCRIPTEN__
+        break;
+#elif defined(__ANDROID__)
+        Gamepad_ReleaseAll();
+        sMenu = !sMenu;
+        ShowMenu();
+        break;
+#else
+        done = true;
+        break;
+#endif
+
+      case SDLK_AC_BACK:
+      case SDLK_MENU:
+#ifdef __EMSCRIPTEN__
+        break;
+#elif defined(__ANDROID__)
+        Gamepad_ReleaseAll();
+        sMenu = !sMenu;
+        ShowMenu();
         break;
 #else
         done = true;
@@ -1174,6 +1269,7 @@ void CheckEvents(void)
 #ifdef __EMSCRIPTEN__
         break;
 #else
+        Gamepad_ReleaseAll();
         sMenu = !sMenu;
         ShowMenu();
         break;
@@ -1237,7 +1333,40 @@ void CheckEvents(void)
     case SDL_JOYHATMOTION:
     case SDL_JOYBUTTONDOWN:
     case SDL_JOYBUTTONUP:
-      Gamepad_HandleEvent(event);
+    {
+      GamepadAction action = GAMEPAD_ACTION_NONE;
+      Gamepad_HandleEvent(event, &action);
+#ifndef __EMSCRIPTEN__
+      if (action == GAMEPAD_ACTION_MENU)
+      {
+        Gamepad_ReleaseAll();
+        sMenu = true;
+        ShowMenu();
+      }
+      else if (action == GAMEPAD_ACTION_KEYPAD)
+      {
+        Gamepad_ReleaseAll();
+        ShowVirtualKeypad();
+      }
+      else if (action == GAMEPAD_ACTION_SOFT_RESET)
+      {
+        ResetAudioBuffer();
+        nmi6502();
+      }
+#endif
+      break;
+    }
+
+    case SDL_APP_WILLENTERBACKGROUND:
+      Gamepad_ReleaseAll();
+      TouchControls_ReleaseAll();
+      SDL_PauseAudio(1);
+      break;
+
+    case SDL_APP_DIDENTERFOREGROUND:
+      ResetAudioBuffer();
+      if (!Paused && !sMenu)
+        SDL_PauseAudio(0);
       break;
 
     case SDL_WINDOWEVENT:

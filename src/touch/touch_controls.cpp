@@ -210,14 +210,26 @@ float clampf(float v, float lo, float hi)
   return std::max(lo, std::min(hi, v));
 }
 
+bool isTvPlatform()
+{
+#if defined(CVEMU_ANDROID_TV)
+  return true;
+#elif defined(__ANDROID__)
+  return SDL_IsAndroidTV() == SDL_TRUE;
+#else
+  return false;
+#endif
+}
+
 void setDefaultLayout(TouchLayoutConfig &cfg)
 {
 #ifdef __ANDROID__
-  cfg.enabled = true;
+  cfg.enabled = !isTvPlatform();
+  cfg.showKeyboard = !isTvPlatform();
 #else
   cfg.enabled = false;
-#endif
   cfg.showKeyboard = true;
+#endif
   cfg.keyboardHalf = 0;
   cfg.scale = 1.0f;
   cfg.joyX = 0.105f;
@@ -246,6 +258,11 @@ void saveConfig()
   fprintf(f, "kbdX=%.4f\n", g_cfg.kbdX);
   fprintf(f, "kbdY=%.4f\n", g_cfg.kbdY);
   fclose(f);
+  if (isTvPlatform())
+  {
+    g_cfg.enabled = false;
+    g_cfg.showKeyboard = false;
+  }
 }
 
 void loadConfig()
@@ -284,6 +301,11 @@ void loadConfig()
       g_cfg.kbdY = clampf(fval, 0.08f, 0.92f);
   }
   fclose(f);
+  if (isTvPlatform())
+  {
+    g_cfg.enabled = false;
+    g_cfg.showKeyboard = false;
+  }
 }
 
 ControlGeometry computeGeometry(int rw, int rh)
@@ -1202,6 +1224,8 @@ void drawControlsOverlay(SDL_Surface *dst, const ControlGeometry &g, bool editMo
 
 void TouchControls_Init(const char *rootDir)
 {
+  g_suppressed = false;
+  g_inLayoutEditor = false;
   if (rootDir && *rootDir)
     g_configPath = std::string(rootDir) + "/touch_layout.cfg";
   else
@@ -1232,6 +1256,8 @@ void TouchControls_Init(const char *rootDir)
 
 void TouchControls_Shutdown(void)
 {
+  g_suppressed = false;
+  g_inLayoutEditor = false;
   TouchControls_ReleaseAll();
   invalidateOverlayCache();
   if (g_leftKbdBmp)
@@ -1258,6 +1284,8 @@ bool TouchControls_IsEnabled(void)
 
 void TouchControls_SetEnabled(bool enabled)
 {
+  if (isTvPlatform())
+    enabled = false;
   g_cfg.enabled = enabled;
   if (!enabled)
     TouchControls_ReleaseAll();

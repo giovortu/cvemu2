@@ -2,13 +2,13 @@
 
 C++17 / SDL2 emulator for the VTech CreatiVision / Dick Smith Wizzard (6502 CPU @ 2 MHz, TMS9918/9929 VDP, 6821 PIA, SN76489 PSG).
 
-Builds from a single C++ source tree in `src/` for Linux, Windows, Android, and Web (WebAssembly via Emscripten).
+Builds from a single C++ source tree in `src/` for Linux, Windows, Android (Mobile & Android TV), and Web (WebAssembly via Emscripten).
 
 ## Repository Layout
 
 - `src/`: Emulator C++17 source code and headers (`main.cpp`, `main.h`, `audio/`, `cpu/`, `font/`, `include/`, `joystick/`, `keyboard/`, `mem/`, `menu/`, `pia/`, `savestate/`, `touch/`, `video/`).
 - `bin/`: Runtime assets (`bios/`, `roms/`, `assets/`) and default desktop CMake executable output (`bin/CreatiVemu2`).
-- `android/`: Gradle / NDK project building the Android APK (`org.creativemu.cvemu2`) with vendored SDL2.
+- `android/`: Gradle / NDK project with vendored SDL2 and two `platform` flavors: `mobile` (`org.creativemu.cvemu2`) and `tv` (`org.creativemu.cvemu2.tv`, Android TV Leanback).
 - `web/`: Emscripten CMake configuration, build script (`web/build.sh`), offline screenshot generator (`web/generate_screenshots.sh`), and static frontend (`index.html`, `style.css`, `app.js`). Build output goes to `web/dist/`.
 - `icons/`: Application icon used by Windows resources (`CreatiVemu_private.rc`).
 
@@ -16,19 +16,20 @@ Builds from a single C++ source tree in `src/` for Linux, Windows, Android, and 
 
 ### Keyboard and Gamepad
 
-- **Joystick (8-way)**: Arrow keys (diagonals use native CreatiVision active-low bitmasks: `DR=0x07`, `UR=0x4c`, `UL=0x38`, `DL=0x62`) or USB/Bluetooth gamepad (Left Stick / D-Pad). A second connected controller maps to `RightJoy`.
-- **Fire 1**: `Left Ctrl` or Gamepad `A`.
-- **Fire 2**: `1` or Gamepad `B` / `X`.
+- **Joystick (8-way)**: Arrow keys (diagonals use native CreatiVision active-low bitmasks: `DR=0x07`, `UR=0x4c`, `UL=0x38`, `DL=0x62`) or USB/Bluetooth gamepad (Left Stick / D-Pad). A second connected controller maps to `RightJoy` (P1/P2 can be swapped from the in-app menu).
+- **Fire 1**: `Left Ctrl` or Gamepad `A` / `R1`.
+- **Fire 2**: `1` or Gamepad `B` / `X` / `L1`.
+- **Gamepad Quick Keys**: `Y` sends CreatiVision key `B`, `R2` sends `SPACE`, `Start` (`Menu`) opens the in-app menu, `Back` (`Options` / `Select`) or `L2` opens the 4x10 Virtual CreatiVision Keypad, and `L1 + R1 + Back` triggers Soft Reset (NMI).
 - **Start Game**: `V` (in the web frontend, also available via the `Start (V)` button).
 - **CreatiVision Keyboard**: `A-Z`, `0-9`, `Shift`, `Backspace`, `Enter`, `Space`, `,`, `.`, `;`, `'`, `/`.
 
-### Emulator Hotkeys (Desktop)
+### Emulator Hotkeys (Desktop & Gamepad)
 
-- `TAB`: Open/close in-app menu (ROM browser with folder navigation).
+- `TAB` / Gamepad `Start`: Open/close in-app menu (ROM browser with folder navigation, virtual keypad, savestates, port swap, resets).
 - `F2`: Pause / unpause.
 - `F3`: Toggle fullscreen / windowed.
-- `F5`: Reset (NMI). (On gamepad: `Back` / `Select`.)
-- `ESC`: Quit.
+- `F5` / Gamepad `L1 + R1 + Back`: Reset (NMI).
+- `ESC`: Quit (on Android / Android TV, `Back` opens the in-app menu instead of quitting directly).
 
 ## Build and Run
 
@@ -116,17 +117,37 @@ The manifest (`vcpkg.json`) installs `SDL2` and `zlib`. Run the binary from the 
    ```
    Ensure `SDL2.dll` is next to `CvEmu2.exe` at runtime.
 
-### Android
+### Android (Mobile & Android TV)
 
-Prerequisites: Android SDK + NDK `28.2.13676358`, JDK compatible with Gradle 8.7. Configure `sdk.dir` in `android/local.properties` (git-ignored).
+Prerequisites: Android SDK + NDK `28.2.13676358`, JDK 17 or 21 compatible with Gradle 8.7. Configure `sdk.dir` in `android/local.properties` (git-ignored).
 
-```bash
-cd android
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+Two Gradle `platform` flavors are provided:
+- **Mobile (`org.creativemu.cvemu2`)**: phone/tablet app with on-screen touch controls and gamepad support.
+  ```bash
+  cd android
+  ./gradlew assembleMobileDebug
+  adb install -r app/build/outputs/apk/mobile/debug/app-mobile-debug.apk
+  ```
+- **Android TV (`org.creativemu.cvemu2.tv`)**: dedicated Leanback package (`CreatiVemu2 TV`) with 320x180 TV banner, touch controls disabled, TV remote navigation (`SDL_HINT_TV_REMOTE_AS_JOYSTICK=0` so Bluetooth gamepads claim Player 1), controller-navigable ROM browser and pause menu, and a 4x10 gamepad virtual CreatiVision keypad.
+  ```bash
+  cd android
+  ./gradlew assembleTvRelease
+  # Sign with apksigner and install onto an Android TV / Google TV device:
+  adb install -r app-tv-release.apk
+  # Optional: push custom ROMs onto the TV device
+  adb push mygame.rom /sdcard/Android/data/org.creativemu.cvemu2.tv/files/roms/
+  ```
 
-Builds native libraries for `arm64-v8a`, `armeabi-v7a`, and `x86_64` directly from `src/`. Supports an 8-way on-screen touch joystick (5% deadzone), touch buttons/keyboard, and USB/Bluetooth gamepads.
+Bluetooth Gamepad / Google Stadia controls (Android TV & Mobile):
+- **D-Pad / Left Stick**: 8-way CreatiVision joystick (and menu/ROM browser navigation)
+- **A / R1**: Fire 1 (`0x80`) (Menu: Confirm / Open)
+- **B / X / L1**: Fire 2 (`0x0C` / Key `1`) (Menu: `B` Back, `L1`/`R1` Page Up/Down in ROM browser)
+- **Y**: Quick CreatiVision Key `B`
+- **R2**: Quick CreatiVision Key `SPACE`
+- **Menu (Start)**: Open / close in-game pause menu
+- **Options (Back / Select) / L2**: Open / close 4x10 Gamepad Virtual CreatiVision Keypad (`L1 + R1 + Options` triggers Soft Reset NMI)
+
+Builds native libraries for `arm64-v8a`, `armeabi-v7a`, and `x86_64` directly from `src/`.
 
 ### Web (WebAssembly / Emscripten)
 

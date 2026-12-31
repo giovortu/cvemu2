@@ -47,40 +47,382 @@
 #define MKDIR(path) mkdir(path, 0755)
 #endif
 #include "menu.h"
+#include "../include/version.h"
 #include "../savestate/savestate.h"
 #include "../mem/cvmemory.h"
 #include "../cpu/cpu6502.h"
+#include "../keyboard/keyboard.h"
+#include "../joystick/joystick.h"
 #include "../touch/touch_controls.h"
 
 extern char RomName[255];
 extern char BiosName[255];
 extern BYTE *cvMemory;
 
-//******************************************************
-// Struttura contenente il Menu
-//
-// String : Stringa descrittiva dell'operazione
-// func   : Funzione da richiamare
-//******************************************************
+bool IsAndroidTvMode(void)
+{
+#if defined(CVEMU_ANDROID_TV)
+  return true;
+#elif defined(__ANDROID__)
+  return SDL_IsAndroidTV() == SDL_TRUE;
+#else
+  return false;
+#endif
+}
 
-#define MENU_ITEMS 9
+namespace
+{
 
-static void MenuToggleKeyboard(void)
+int s_pulsedSdlKey = 0;
+int s_pulsedFramesRemaining = 0;
+
+void queueVirtualKeyPulse(int sdlKey)
+{
+  if (s_pulsedSdlKey != 0)
+  {
+    CheckCvKeysUp(s_pulsedSdlKey);
+    s_pulsedSdlKey = 0;
+    s_pulsedFramesRemaining = 0;
+  }
+  if (sdlKey != 0)
+  {
+    CheckCvKeysDown(sdlKey);
+    s_pulsedSdlKey = sdlKey;
+    s_pulsedFramesRemaining = 6; // ~120 ms at 50 Hz PAL
+  }
+}
+
+enum UiNavCmd
+{
+  UI_NAV_NONE = 0,
+  UI_NAV_UP,
+  UI_NAV_DOWN,
+  UI_NAV_LEFT,
+  UI_NAV_RIGHT,
+  UI_NAV_PAGE_UP,
+  UI_NAV_PAGE_DOWN,
+  UI_NAV_CONFIRM,
+  UI_NAV_BACK,
+  UI_NAV_MENU
+};
+
+struct UiNavHelper
+{
+  static constexpr int kAxisEnter = 16000;
+  static constexpr int kAxisExit = 10000;
+  static constexpr Uint32 kRepeatInitialMs = 350;
+  static constexpr Uint32 kRepeatStepMs = 110;
+
+  UiNavCmd heldDir = UI_NAV_NONE;
+  Uint32 nextRepeatMs = 0;
+  int stickDirX = 0; // -1, 0, +1
+  int stickDirY = 0; // -1, 0, +1
+  Uint8 lastHat = SDL_HAT_CENTERED;
+
+  void startHold(UiNavCmd dir)
+  {
+    heldDir = dir;
+    nextRepeatMs = SDL_GetTicks() + kRepeatInitialMs;
+  }
+
+  void clearHoldIf(UiNavCmd dir)
+  {
+    if (heldDir == dir)
+      heldDir = UI_NAV_NONE;
+  }
+
+  UiNavCmd pollRepeat()
+  {
+    if (heldDir == UI_NAV_NONE)
+      return UI_NAV_NONE;
+    Uint32 now = SDL_GetTicks();
+    if (static_cast<Sint32>(now - nextRepeatMs) >= 0)
+    {
+      nextRepeatMs = now + kRepeatStepMs;
+      return heldDir;
+    }
+    return UI_NAV_NONE;
+  }
+
+  UiNavCmd handleAxis(bool isY, int value)
+  {
+    int &cur = isY ? stickDirY : stickDirX;
+    int next = cur;
+    if (value < -kAxisEnter)
+      next = -1;
+    else if (value > kAxisEnter)
+      next = 1;
+    else if (value > -kAxisExit && value < kAxisExit)
+      next = 0;
+
+    if (next == cur)
+      return UI_NAV_NONE;
+
+    UiNavCmd oldCmd = UI_NAV_NONE;
+    if (cur < 0)
+      oldCmd = isY ? UI_NAV_UP : UI_NAV_LEFT;
+    else if (cur > 0)
+      oldCmd = isY ? UI_NAV_DOWN : UI_NAV_RIGHT;
+
+    cur = next;
+    if (oldCmd != UI_NAV_NONE)
+      clearHoldIf(oldCmd);
+
+    if (next < 0)
+    {
+      UiNavCmd cmd = isY ? UI_NAV_UP : UI_NAV_LEFT;
+      startHold(cmd);
+      return cmd;
+    }
+    if (next > 0)
+    {
+      UiNavCmd cmd = isY ? UI_NAV_DOWN : UI_NAV_RIGHT;
+      startHold(cmd);
+      return cmd;
+    }
+    return UI_NAV_NONE;
+  }
+
+  UiNavCmd translate(const SDL_Event &ev)
+  {
+    switch (ev.type)
+    {
+    case SDL_CONTROLLERDEVICEADDED:
+    case SDL_CONTROLLERDEVICEREMOVED:
+    case SDL_JOYDEVICEADDED:
+    case SDL_JOYDEVICEREMOVED:
+      Gamepad_HandleEvent(ev);
+      return UI_NAV_NONE;
+
+    case SDL_KEYDOWN:
+      switch (ev.key.keysym.sym)
+      {
+      case SDLK_UP:
+        return UI_NAV_UP;
+      case SDLK_DOWN:
+        return UI_NAV_DOWN;
+      case SDLK_LEFT:
+        return UI_NAV_LEFT;
+      case SDLK_RIGHT:
+        return UI_NAV_RIGHT;
+      case SDLK_PAGEUP:
+        return UI_NAV_PAGE_UP;
+      case SDLK_PAGEDOWN:
+        return UI_NAV_PAGE_DOWN;
+      case SDLK_RETURN:
+      case SDLK_KP_ENTER:
+      case SDLK_SELECT:
+        return UI_NAV_CONFIRM;
+      case SDLK_ESCAPE:
+      case SDLK_AC_BACK:
+      case SDLK_BACKSPACE:
+        return UI_NAV_BACK;
+      case SDLK_TAB:
+      case SDLK_MENU:
+        return UI_NAV_MENU;
+      default:
+        return UI_NAV_NONE;
+      }
+
+    case SDL_CONTROLLERBUTTONDOWN:
+      switch (ev.cbutton.button)
+      {
+      case SDL_CONTROLLER_BUTTON_DPAD_UP:
+        startHold(UI_NAV_UP);
+        return UI_NAV_UP;
+      case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+        startHold(UI_NAV_DOWN);
+        return UI_NAV_DOWN;
+      case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+        startHold(UI_NAV_LEFT);
+        return UI_NAV_LEFT;
+      case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+        startHold(UI_NAV_RIGHT);
+        return UI_NAV_RIGHT;
+      case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+        return UI_NAV_PAGE_UP;
+      case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+        return UI_NAV_PAGE_DOWN;
+      case SDL_CONTROLLER_BUTTON_A:
+        return UI_NAV_CONFIRM;
+      case SDL_CONTROLLER_BUTTON_B:
+      case SDL_CONTROLLER_BUTTON_BACK:
+        return UI_NAV_BACK;
+      case SDL_CONTROLLER_BUTTON_START:
+        return UI_NAV_MENU;
+      default:
+        return UI_NAV_NONE;
+      }
+
+    case SDL_CONTROLLERBUTTONUP:
+      switch (ev.cbutton.button)
+      {
+      case SDL_CONTROLLER_BUTTON_DPAD_UP:
+        clearHoldIf(UI_NAV_UP);
+        break;
+      case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+        clearHoldIf(UI_NAV_DOWN);
+        break;
+      case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+        clearHoldIf(UI_NAV_LEFT);
+        break;
+      case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+        clearHoldIf(UI_NAV_RIGHT);
+        break;
+      default:
+        break;
+      }
+      return UI_NAV_NONE;
+
+    case SDL_CONTROLLERAXISMOTION:
+      if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
+        return handleAxis(false, ev.caxis.value);
+      if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
+        return handleAxis(true, ev.caxis.value);
+      return UI_NAV_NONE;
+
+    case SDL_JOYHATMOTION:
+      if (SDL_GameControllerFromInstanceID(ev.jhat.which) != nullptr || ev.jhat.hat != 0)
+        return UI_NAV_NONE;
+      {
+        Uint8 h = ev.jhat.value;
+        Uint8 prev = lastHat;
+        lastHat = h;
+        if ((h & SDL_HAT_UP) && !(prev & SDL_HAT_UP))
+        {
+          startHold(UI_NAV_UP);
+          return UI_NAV_UP;
+        }
+        if ((h & SDL_HAT_DOWN) && !(prev & SDL_HAT_DOWN))
+        {
+          startHold(UI_NAV_DOWN);
+          return UI_NAV_DOWN;
+        }
+        if ((h & SDL_HAT_LEFT) && !(prev & SDL_HAT_LEFT))
+        {
+          startHold(UI_NAV_LEFT);
+          return UI_NAV_LEFT;
+        }
+        if ((h & SDL_HAT_RIGHT) && !(prev & SDL_HAT_RIGHT))
+        {
+          startHold(UI_NAV_RIGHT);
+          return UI_NAV_RIGHT;
+        }
+        if (h == SDL_HAT_CENTERED)
+          heldDir = UI_NAV_NONE;
+      }
+      return UI_NAV_NONE;
+
+    case SDL_JOYAXISMOTION:
+      if (SDL_GameControllerFromInstanceID(ev.jaxis.which) != nullptr)
+        return UI_NAV_NONE;
+      if (ev.jaxis.axis == 0)
+        return handleAxis(false, ev.jaxis.value);
+      if (ev.jaxis.axis == 1)
+        return handleAxis(true, ev.jaxis.value);
+      return UI_NAV_NONE;
+
+    case SDL_JOYBUTTONDOWN:
+      if (SDL_GameControllerFromInstanceID(ev.jbutton.which) != nullptr)
+        return UI_NAV_NONE;
+      switch (ev.jbutton.button)
+      {
+      case 0:
+        return UI_NAV_CONFIRM;
+      case 1:
+      case 6:
+      case 8:
+        return UI_NAV_BACK;
+      case 4:
+        return UI_NAV_PAGE_UP;
+      case 5:
+        return UI_NAV_PAGE_DOWN;
+      case 7:
+      case 9:
+        return UI_NAV_MENU;
+      default:
+        return UI_NAV_NONE;
+      }
+
+    default:
+      return UI_NAV_NONE;
+    }
+  }
+};
+
+bool isUiDismissEvent(const SDL_Event &ev)
+{
+  if (ev.type == SDL_KEYDOWN || ev.type == SDL_FINGERDOWN ||
+      ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONDOWN)
+    return true;
+  if (ev.type == SDL_JOYBUTTONDOWN && SDL_GameControllerFromInstanceID(ev.jbutton.which) == nullptr)
+    return true;
+  return false;
+}
+
+struct MenuItemDef
+{
+  std::string label;
+  void (*func)();
+  bool stayOpen;
+};
+
+void MenuToggleKeyboard(void)
 {
   TouchControls_SetKeyboardVisible(!TouchControls_IsKeyboardVisible());
 }
 
-static void MenuToggleTouch(void)
+void MenuToggleTouch(void)
 {
   TouchControls_SetEnabled(!TouchControls_IsEnabled());
 }
 
-static void MenuResetEmu(void)
+void MenuSoftReset(void)
+{
+  nmi6502();
+}
+
+void MenuResetEmu(void)
 {
   reset6502();
 }
 
-static bool menuMapWindowToVirtual(int px, int py, int winW, int winH, int &vx, int &vy)
+void MenuSwapPorts(void)
+{
+  Gamepad_SwapPorts();
+}
+
+void MenuExitApp(void)
+{
+  done = true;
+}
+
+std::vector<MenuItemDef> buildMenuItems()
+{
+  std::vector<MenuItemDef> items;
+  bool tvMode = IsAndroidTvMode();
+
+  items.push_back({"LOAD ROM", LoadRom, false});
+  items.push_back({"VIRTUAL KEYPAD", ShowVirtualKeypad, false});
+  items.push_back({"SAVE STATE", SaveState, false});
+  items.push_back({"LOAD STATE", LoadState, false});
+  items.push_back({"SNAPSHOT", Snapshot, false});
+  if (!tvMode)
+  {
+    items.push_back({"TOUCH LAYOUT", TouchControls_RunLayoutEditor, false});
+    items.push_back({"TOGGLE KBD", MenuToggleKeyboard, false});
+    items.push_back({"TOUCH CTRL", MenuToggleTouch, false});
+  }
+  items.push_back({"SOFT RESET (NMI)", MenuSoftReset, false});
+  items.push_back({"HARD RESET", MenuResetEmu, false});
+  items.push_back({Gamepad_ArePortsSwapped() ? "PAD1: RIGHT (P2)" : "PAD1: LEFT (P1)", MenuSwapPorts, true});
+  items.push_back({"ABOUT", ShowAbout, true});
+  items.push_back({"EXIT APP", MenuExitApp, false});
+  items.push_back({"RESUME", NULL, false});
+  return items;
+}
+
+bool menuMapWindowToVirtual(int px, int py, int winW, int winH, int &vx, int &vy)
 {
   if (winW <= 0 || winH <= 0)
     return false;
@@ -112,23 +454,103 @@ static bool menuMapWindowToVirtual(int px, int py, int winW, int winH, int &vx, 
   return true;
 }
 
-struct
+void ensureMenuSurface(int width, int height)
 {
+  if (Menu && (Menu->w != width || Menu->h != height))
+  {
+    SDL_FreeSurface(Menu);
+    Menu = NULL;
+  }
+  MenuRect.w = width;
+  MenuRect.h = height;
+  MenuRect.x = (VIDEO_WIDTH - width) / 2;
+  MenuRect.y = (VIDEO_HEIGHT - height) / 2;
 
-  char String[20];
-  void (*func)();
+  if (!Menu)
+  {
+    Menu = SDL_CreateRGBSurface(0, width, height, 8, 0, 0, 0, 0);
+    SDL_SetPaletteColors(Menu->format->palette, SDL_CvPal, 0, 16);
+    SDL_SetSurfaceBlendMode(Menu, SDL_BLENDMODE_BLEND);
+  }
+}
 
-} MenuItems[MENU_ITEMS] =
+void drawMenuItems(const std::vector<MenuItemDef> &items, int Selected)
+{
+  const int itemStep = 11;
+  const int listStartY = 24;
+  const int menuW = 200;
+  const int menuH = listStartY + static_cast<int>(items.size()) * itemStep + 18;
+  ensureMenuSurface(menuW, menuH);
+
+  SDL_UpperBlit(CvScreen, NULL, WindowSurface, &CvRect);
+
+  color = SDL_MapRGB(Menu->format, 0x00, 0x3f, 0x7f);
+  SDL_FillRect(Menu, NULL, color);
+
+  // Subtle white border
+  Uint32 border = SDL_MapRGB(Menu->format, 0xe0, 0xe0, 0xe0);
+  SDL_Rect top = {0, 0, menuW, 1};
+  SDL_Rect bot = {0, menuH - 1, menuW, 1};
+  SDL_Rect lft = {0, 0, 1, menuH};
+  SDL_Rect rgt = {menuW - 1, 0, 1, menuH};
+  SDL_FillRect(Menu, &top, border);
+  SDL_FillRect(Menu, &bot, border);
+  SDL_FillRect(Menu, &lft, border);
+  SDL_FillRect(Menu, &rgt, border);
+
+  const char *title = IsAndroidTvMode() ? "CREATIVEMU TV" : "CREATIVEMU";
+  int titleW = stringWidth(font, "%s", title);
+  drawString(Menu, font, (menuW - titleW) / 2, 8, "%s", title);
+
+  rect2.w = menuW - 12;
+  rect2.h = 10;
+  rect2.x = 6;
+  rect2.y = listStartY + Selected * itemStep + 3;
+  color = SDL_MapRGB(Menu->format, 0x7f, 0x7f, 0x3f);
+  SDL_FillRect(Menu, &rect2, color);
+
+  for (int i = 0; i < static_cast<int>(items.size()); i++)
+  {
+    SDLFont *f = (i == Selected) ? fontDark : font;
+    int tw = stringWidth(f, "%s", items[i].label.c_str());
+    drawString(Menu, f, (menuW - tw) / 2, listStartY + i * itemStep, "%s", items[i].label.c_str());
+  }
+
+  const char *hint = "A:OK  B:RESUME";
+  int hintW = stringWidth(font, "%s", hint);
+  drawString(Menu, font, (menuW - hintW) / 2, menuH - 14, "%s", hint);
+
+  SDL_SetSurfaceAlphaMod(Menu, 228);
+  SDL_UpperBlit(Menu, NULL, WindowSurface, &MenuRect);
+  SDL_SetSurfaceAlphaMod(Menu, 255);
+
+  PresentScreen();
+}
+
+} // namespace
+
+void Menu_StepVirtualKeyPulse(void)
+{
+  if (s_pulsedFramesRemaining > 0)
+  {
+    --s_pulsedFramesRemaining;
+    if (s_pulsedFramesRemaining == 0 && s_pulsedSdlKey != 0)
     {
-        {"LOAD ROM", LoadRom},
-        {"SAVE STATE", SaveState},
-        {"LOAD STATE", LoadState},
-        {"SNAPSHOT", Snapshot},
-        {"TOUCH LAYOUT", TouchControls_RunLayoutEditor},
-        {"TOGGLE KBD", MenuToggleKeyboard},
-        {"TOUCH CTRL", MenuToggleTouch},
-        {"RESET EMU", MenuResetEmu},
-        {"RESUME", NULL}};
+      CheckCvKeysUp(s_pulsedSdlKey);
+      s_pulsedSdlKey = 0;
+    }
+  }
+}
+
+void Menu_Shutdown(void)
+{
+  if (s_pulsedSdlKey != 0)
+  {
+    CheckCvKeysUp(s_pulsedSdlKey);
+    s_pulsedSdlKey = 0;
+  }
+  s_pulsedFramesRemaining = 0;
+}
 
 //******************************************************
 // Inizializzazione del Menu
@@ -136,18 +558,11 @@ struct
 
 void InitMenu(void)
 {
-
-  MenuRect.w = MENU_WIDTH;
-  MenuRect.h = MENU_HEIGHT;
-  MenuRect.x = (VIDEO_WIDTH - MENU_WIDTH) / 2;
-  MenuRect.y = (VIDEO_HEIGHT - MENU_HEIGHT) / 2;
-
-  Menu = SDL_CreateRGBSurface(0, MENU_WIDTH, MENU_HEIGHT, 8, 0, 0, 0, 0);
-  SDL_SetPaletteColors(Menu->format->palette, SDL_CvPal, 0, 16);
-  SDL_SetSurfaceBlendMode(Menu, SDL_BLENDMODE_BLEND);
-  font = initFont(1, 1, 1, 20);
-  fontDark = initFont(0, 0, 0, 20);
-
+  ensureMenuSurface(MENU_WIDTH, MENU_HEIGHT);
+  if (!font)
+    font = initFont(1, 1, 1, 20);
+  if (!fontDark)
+    fontDark = initFont(0, 0, 0, 20);
 }
 
 //******************************************************
@@ -156,165 +571,420 @@ void InitMenu(void)
 
 void DrawMenu(int Selected)
 {
-
-  // Cancella lo schermo ricopiando l'ultima immagine dell'emulatore
-
-  SDL_UpperBlit(CvScreen, NULL, WindowSurface, &CvRect);
-
-  // Disegna sul menu un rettangolo
-  color = SDL_MapRGB(Menu->format, 0x00, 0x3f, 0x7f);
-  SDL_FillRect(Menu, NULL, color);
-
-  // Scrive l'intestazione
-  drawString(Menu, font, (int)(0.5 * (MENU_WIDTH - 8 * 10)), 10, "CREATIVEMU");
-
-  // Coordinate e dimensione del rettangolo che seleziona la scelta
-  rect2.w = MENU_WIDTH - 10;
-  rect2.h = 10;
-  rect2.x = 5;
-  rect2.y = 34 + Selected * 10;
-  color = SDL_MapRGB(Menu->format, 0x7f, 0x7f, 0x3f);
-  SDL_FillRect(Menu, &rect2, color);
-
-  // Scrivo gli elementi del menu
-  for (int i = 0; i < MENU_ITEMS; i++)
-    drawString(Menu, i==Selected ? fontDark : font, (int)(0.5 * (MENU_WIDTH - 8 * strlen(MenuItems[i].String))), 30 + i * 10, MenuItems[i].String);
-
-  // Setto la trasparenza del menu...
-  SDL_SetSurfaceAlphaMod(Menu, 220);
-  // ...lo copio sullo schermo...
-  SDL_UpperBlit(Menu, NULL, WindowSurface, &MenuRect);
-
-  // ... e ripristino la trasparenza...
-  SDL_SetSurfaceAlphaMod(Menu, 255);
-
-  // ... e lo visualizzo.
-  PresentScreen();
+  std::vector<MenuItemDef> items = buildMenuItems();
+  if (Selected < 0 || Selected >= static_cast<int>(items.size()))
+    Selected = 0;
+  drawMenuItems(items, Selected);
 }
 
 //******************************************************
-// Mostra il menu e gestisce i tasti
+// Mostra il menu e gestisce i tasti (Tastiera, Touch,
+// Android TV Remote e Gamepad Bluetooth)
 //******************************************************
 
 void ShowMenu(void)
 {
-
-  int KeySymbol, Selected = 0, OldSel;
+  int Selected = 0, OldSel;
 
   if (sMenu)
   {
-
-    // Metto in pausa l'emulazione
     Paused = true;
     SDL_PauseAudio(1);
     ResetAudioBuffer();
+    Gamepad_ReleaseAll();
+    TouchControls_SetSuppressed(true);
 
-    // Inizializzo il menu
     InitMenu();
-
-    // Setto i colori dell'ultima immagine dell'emulazione in scala di grigi
     GrayVideo();
 
-    // Disegno il menu.
-    DrawMenu(Selected);
+    std::vector<MenuItemDef> items = buildMenuItems();
+    drawMenuItems(items, Selected);
 
-    // Verifica dei tasti...
-    while (sMenu)
+    UiNavHelper nav;
+
+    while (sMenu && !done)
     {
-
-      // Ritraccio il menu solo se la selezione cambia
       OldSel = Selected;
+      bool needRedraw = false;
 
-      // Pool degli eventi SDL
-      if (SDL_PollEvent(&event))
-      {
-        KeySymbol = event.key.keysym.sym;
-
-        switch (event.type)
+      auto applyNav = [&](UiNavCmd cmd) {
+        int count = static_cast<int>(items.size());
+        if (count <= 0)
+          return;
+        switch (cmd)
         {
-        case SDL_QUIT:
+        case UI_NAV_BACK:
+        case UI_NAV_MENU:
+          sMenu = false;
+          break;
+        case UI_NAV_DOWN:
+          Selected = (Selected + 1) % count;
+          break;
+        case UI_NAV_UP:
+          Selected = (Selected + count - 1) % count;
+          break;
+        case UI_NAV_CONFIRM:
+          if (items[Selected].func != NULL)
+            items[Selected].func();
+          if (items[Selected].stayOpen)
+          {
+            items = buildMenuItems();
+            if (Selected >= static_cast<int>(items.size()))
+              Selected = static_cast<int>(items.size()) - 1;
+            needRedraw = true;
+          }
+          else
+          {
+            sMenu = false;
+          }
+          break;
+        default:
+          break;
+        }
+      };
+
+      while (sMenu && !done && SDL_PollEvent(&event))
+      {
+        if (event.type == SDL_QUIT)
+        {
           done = true;
           sMenu = false;
           break;
+        }
+        if (event.type == SDL_APP_WILLENTERBACKGROUND)
+        {
+          Gamepad_ReleaseAll();
+          SDL_PauseAudio(1);
+          continue;
+        }
+        if (event.type == SDL_WINDOWEVENT &&
+            (event.window.event == SDL_WINDOWEVENT_RESIZED ||
+             event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
+        {
+          needRedraw = true;
+          continue;
+        }
 
-        case SDL_KEYDOWN:
-          switch (KeySymbol)
+        if (event.type == SDL_FINGERDOWN ||
+            (event.type == SDL_MOUSEBUTTONDOWN &&
+             event.button.which != SDL_TOUCH_MOUSEID &&
+             event.button.button == SDL_BUTTON_LEFT))
+        {
+          int rw = 0, rh = 0;
+          SDL_GetWindowSize(Screen, &rw, &rh);
+          int px = (event.type == SDL_FINGERDOWN) ? static_cast<int>(event.tfinger.x * rw) : event.button.x;
+          int py = (event.type == SDL_FINGERDOWN) ? static_cast<int>(event.tfinger.y * rh) : event.button.y;
+          int vx = 0, vy = 0;
+          if (menuMapWindowToVirtual(px, py, rw, rh, vx, vy))
           {
-          // Uscita dal menu
-          case SDLK_TAB:
-          case SDLK_ESCAPE:
-          case SDLK_AC_BACK:
-            sMenu = false;
-            break;
-
-          // Scelta dell'elemento del menu
-          case SDLK_DOWN:
-            Selected++;
-            if (Selected >= MENU_ITEMS)
-              Selected = 0;
-            break;
-          case SDLK_UP:
-            Selected--;
-            if (Selected < 0)
-              Selected = MENU_ITEMS - 1;
-            break;
-
-          // Selezione
-          case SDLK_RETURN:
-            if (MenuItems[Selected].func != NULL)
-              MenuItems[Selected].func();
-            sMenu = false;
-            break;
-
-          default:
-            break;
-          }
-          break;
-
-        case SDL_FINGERDOWN:
-        case SDL_MOUSEBUTTONDOWN:
-          if (event.type == SDL_FINGERDOWN ||
-              (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT))
-          {
-            int rw = 0, rh = 0;
-            SDL_GetWindowSize(Screen, &rw, &rh);
-            int px = (event.type == SDL_FINGERDOWN) ? static_cast<int>(event.tfinger.x * rw) : event.button.x;
-            int py = (event.type == SDL_FINGERDOWN) ? static_cast<int>(event.tfinger.y * rh) : event.button.y;
-            int vx = 0, vy = 0;
-            if (menuMapWindowToVirtual(px, py, rw, rh, vx, vy))
+            if (vx >= MenuRect.x && vx < (MenuRect.x + MenuRect.w) &&
+                vy >= MenuRect.y && vy < (MenuRect.y + MenuRect.h))
             {
-              if (vx >= MenuRect.x && vx < (MenuRect.x + MenuRect.w) &&
-                  vy >= MenuRect.y && vy < (MenuRect.y + MenuRect.h))
+              int relY = vy - (MenuRect.y + 24);
+              int count = static_cast<int>(items.size());
+              if (relY >= 0 && relY < count * 11)
               {
-                int relY = vy - (MenuRect.y + 30);
-                if (relY >= 0 && relY < MENU_ITEMS * 10)
+                Selected = relY / 11;
+                if (items[Selected].func != NULL)
+                  items[Selected].func();
+                if (items[Selected].stayOpen)
                 {
-                  Selected = relY / 10;
-                  if (MenuItems[Selected].func != NULL)
-                    MenuItems[Selected].func();
+                  items = buildMenuItems();
+                  needRedraw = true;
+                }
+                else
+                {
                   sMenu = false;
                 }
               }
-              else
-              {
-                sMenu = false;
-              }
+            }
+            else
+            {
+              sMenu = false;
             }
           }
-          break;
+          continue;
         }
+
+        UiNavCmd cmd = nav.translate(event);
+        if (cmd != UI_NAV_NONE)
+          applyNav(cmd);
       }
 
-      // Ritraccio il menu solo se la selezione cambia
-      if (OldSel != Selected)
-        DrawMenu(Selected);
+      if (sMenu && !done)
+      {
+        UiNavCmd rep = nav.pollRepeat();
+        if (rep != UI_NAV_NONE)
+          applyNav(rep);
+      }
+
+      if (sMenu && !done && (OldSel != Selected || needRedraw))
+        drawMenuItems(items, Selected);
+
+      SDL_Delay(16);
     }
+
+    TouchControls_SetSuppressed(false);
   }
 
-  // Se devo invece disattivare il menu...
-  if (!sMenu)
+  if (!sMenu && !done)
   {
-    // Disattivo la pausa...
+    Paused = false;
+    ResetAudioBuffer();
+    SDL_PauseAudio(0);
+  }
+}
+
+//******************************************************
+// Schermata About (versione, autore e sito web)
+//******************************************************
+
+void ShowAbout(void)
+{
+  InitMenu();
+
+  auto drawAbout = [&]() {
+    if (CvScreen)
+      SDL_UpperBlit(CvScreen, NULL, WindowSurface, &CvRect);
+
+    SDL_Rect outerRect = {24, 52, 272, 136};
+    SDL_Rect innerRect = {26, 54, 268, 132};
+    SDL_FillRect(WindowSurface, &outerRect, SDL_MapRGB(WindowSurface->format, 255, 255, 255));
+    SDL_FillRect(WindowSurface, &innerRect, SDL_MapRGB(WindowSurface->format, 0, 31, 63));
+
+    const char *title = IsAndroidTvMode() ? "CREATIVEMU2 TV" : "CREATIVEMU2";
+    auto toUpper = [](const char *s) {
+      std::string out(s ? s : "");
+      for (char &c : out)
+        c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+      return out;
+    };
+
+    std::string verLine = "VERSION " + toUpper(CVEMU_VERSION);
+    std::string authorLine = toUpper(CVEMU_AUTHOR);
+    std::string webLine = toUpper(CVEMU_WEBSITE);
+
+    int tw = stringWidth(font, "%s", title);
+    drawString(WindowSurface, font, (VIDEO_WIDTH - tw) / 2, 66, "%s", title);
+
+    int vw = stringWidth(font, "%s", verLine.c_str());
+    drawString(WindowSurface, font, (VIDEO_WIDTH - vw) / 2, 84, "%s", verLine.c_str());
+
+    int aw = stringWidth(font, "%s", authorLine.c_str());
+    drawString(WindowSurface, font, (VIDEO_WIDTH - aw) / 2, 108, "%s", authorLine.c_str());
+
+    int ww = stringWidth(font, "%s", webLine.c_str());
+    drawString(WindowSurface, font, (VIDEO_WIDTH - ww) / 2, 126, "%s", webLine.c_str());
+
+    const char *hint = "PRESS ANY BUTTON";
+    int hw = stringWidth(font, "%s", hint);
+    drawString(WindowSurface, font, (VIDEO_WIDTH - hw) / 2, 158, "%s", hint);
+
+    PresentScreen();
+  };
+
+  drawAbout();
+
+  bool dismissed = false;
+  while (!dismissed && !done)
+  {
+    SDL_Event ev;
+    while (!dismissed && !done && SDL_PollEvent(&ev))
+    {
+      if (ev.type == SDL_QUIT)
+      {
+        done = true;
+        dismissed = true;
+      }
+      else if (ev.type == SDL_APP_WILLENTERBACKGROUND)
+      {
+        Gamepad_ReleaseAll();
+        SDL_PauseAudio(1);
+      }
+      else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_CONTROLLERDEVICEREMOVED ||
+               ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED)
+      {
+        Gamepad_HandleEvent(ev);
+      }
+      else if (ev.type == SDL_WINDOWEVENT &&
+               (ev.window.event == SDL_WINDOWEVENT_RESIZED ||
+                ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
+      {
+        drawAbout();
+      }
+      else if (isUiDismissEvent(ev))
+      {
+        dismissed = true;
+      }
+    }
+    SDL_Delay(16);
+  }
+}
+
+//******************************************************
+// Tastierino virtuale CreatiVision navigabile da Gamepad
+// e Telecomando Android TV (4x10 matrice)
+//******************************************************
+
+void ShowVirtualKeypad(void)
+{
+  struct VKeyDef
+  {
+    const char *label;
+    int sdlKey;
+  };
+
+  static const VKeyDef kKeys[4][10] = {
+      {{"1", SDLK_1}, {"2", SDLK_2}, {"3", SDLK_3}, {"4", SDLK_4}, {"5", SDLK_5},
+       {"6", SDLK_6}, {"7", SDLK_7}, {"8", SDLK_8}, {"9", SDLK_9}, {"0", SDLK_0}},
+      {{"Q", SDLK_q}, {"W", SDLK_w}, {"E", SDLK_e}, {"R", SDLK_r}, {"T", SDLK_t},
+       {"Y", SDLK_y}, {"U", SDLK_u}, {"I", SDLK_i}, {"O", SDLK_o}, {"P", SDLK_p}},
+      {{"A", SDLK_a}, {"S", SDLK_s}, {"D", SDLK_d}, {"F", SDLK_f}, {"G", SDLK_g},
+       {"H", SDLK_h}, {"J", SDLK_j}, {"K", SDLK_k}, {"L", SDLK_l}, {"CR", SDLK_RETURN}},
+      {{"Z", SDLK_z}, {"X", SDLK_x}, {"C", SDLK_c}, {"V", SDLK_v}, {"B", SDLK_b},
+       {"N", SDLK_n}, {"M", SDLK_m}, {"SP", SDLK_SPACE}, {"BS", SDLK_BACKSPACE}, {"SH", SDLK_LSHIFT}},
+  };
+
+  static int curRow = 0;
+  static int curCol = 0;
+
+  bool wasPaused = Paused;
+  Paused = true;
+  SDL_PauseAudio(1);
+  ResetAudioBuffer();
+  Gamepad_ReleaseAll();
+  TouchControls_SetSuppressed(true);
+
+  InitMenu();
+  GrayVideo();
+
+  auto drawKeypad = [&]() {
+    SDL_UpperBlit(CvScreen, NULL, WindowSurface, &CvRect);
+
+    SDL_Rect outerRect = {10, 40, 300, 158};
+    SDL_Rect innerRect = {12, 42, 296, 154};
+    SDL_FillRect(WindowSurface, &outerRect, SDL_MapRGB(WindowSurface->format, 255, 255, 255));
+    SDL_FillRect(WindowSurface, &innerRect, SDL_MapRGB(WindowSurface->format, 0, 31, 63));
+
+    const char *title = "CREATIVISION KEYPAD";
+    int tw = stringWidth(font, "%s", title);
+    drawString(WindowSurface, font, (VIDEO_WIDTH - tw) / 2, 48, "%s", title);
+
+    const int startX = 20;
+    const int startY = 72;
+    const int cellW = 28;
+    const int cellH = 24;
+
+    for (int r = 0; r < 4; ++r)
+    {
+      for (int c = 0; c < 10; ++c)
+      {
+        bool sel = (r == curRow && c == curCol);
+        SDL_Rect cell = {startX + c * cellW, startY + r * cellH, cellW - 3, cellH - 4};
+        Uint32 bg = sel
+                        ? SDL_MapRGB(WindowSurface->format, 0xc0, 0xc0, 0x30)
+                        : SDL_MapRGB(WindowSurface->format, 0x18, 0x38, 0x60);
+        SDL_FillRect(WindowSurface, &cell, bg);
+
+        SDLFont *f = sel ? fontDark : font;
+        const char *lbl = kKeys[r][c].label;
+        int lw = stringWidth(f, "%s", lbl);
+        int tx = cell.x + (cell.w - lw) / 2;
+        int ty = cell.y + 3;
+        drawString(WindowSurface, f, tx, ty, "%s", lbl);
+      }
+    }
+
+    const char *hint = "A:SEND KEY   B:CLOSE";
+    int hw = stringWidth(font, "%s", hint);
+    drawString(WindowSurface, font, (VIDEO_WIDTH - hw) / 2, 174, "%s", hint);
+
+    PresentScreen();
+  };
+
+  drawKeypad();
+
+  UiNavHelper nav;
+  bool kpDone = false;
+
+  while (!kpDone && !done)
+  {
+    int oldR = curRow;
+    int oldC = curCol;
+    bool needRedraw = false;
+
+    auto applyNav = [&](UiNavCmd cmd) {
+      switch (cmd)
+      {
+      case UI_NAV_UP:
+        curRow = (curRow + 3) % 4;
+        break;
+      case UI_NAV_DOWN:
+        curRow = (curRow + 1) % 4;
+        break;
+      case UI_NAV_LEFT:
+        curCol = (curCol + 9) % 10;
+        break;
+      case UI_NAV_RIGHT:
+        curCol = (curCol + 1) % 10;
+        break;
+      case UI_NAV_CONFIRM:
+        queueVirtualKeyPulse(kKeys[curRow][curCol].sdlKey);
+        kpDone = true;
+        break;
+      case UI_NAV_BACK:
+      case UI_NAV_MENU:
+        kpDone = true;
+        break;
+      default:
+        break;
+      }
+    };
+
+    SDL_Event ev;
+    while (!kpDone && !done && SDL_PollEvent(&ev))
+    {
+      if (ev.type == SDL_QUIT)
+      {
+        done = true;
+        kpDone = true;
+        break;
+      }
+      if (ev.type == SDL_APP_WILLENTERBACKGROUND)
+      {
+        Gamepad_ReleaseAll();
+        SDL_PauseAudio(1);
+        continue;
+      }
+      if (ev.type == SDL_WINDOWEVENT &&
+          (ev.window.event == SDL_WINDOWEVENT_RESIZED ||
+           ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
+      {
+        needRedraw = true;
+        continue;
+      }
+
+      UiNavCmd cmd = nav.translate(ev);
+      if (cmd != UI_NAV_NONE)
+        applyNav(cmd);
+    }
+
+    if (!kpDone && !done)
+    {
+      UiNavCmd rep = nav.pollRepeat();
+      if (rep != UI_NAV_NONE)
+        applyNav(rep);
+    }
+
+    if (!kpDone && !done && (oldR != curRow || oldC != curCol || needRedraw))
+      drawKeypad();
+
+    SDL_Delay(16);
+  }
+
+  TouchControls_SetSuppressed(false);
+  if (!wasPaused && !sMenu && !done)
+  {
     Paused = false;
     ResetAudioBuffer();
     SDL_PauseAudio(0);
@@ -537,34 +1207,7 @@ bool scanRomDirectory(const std::string &romsRoot, const std::string &subDir, st
 
 bool mapWindowToVirtual(int px, int py, int winW, int winH, int &vx, int &vy)
 {
-  if (winW <= 0 || winH <= 0)
-    return false;
-
-  int destX = 0, destY = 0, destW = winW, destH = winH;
-  if (winW != VIDEO_WIDTH || winH != VIDEO_HEIGHT)
-  {
-    if (winW * 3 > winH * 4)
-    {
-      destH = winH;
-      destW = winH * 4 / 3;
-      destX = (winW - destW) / 2;
-      destY = 0;
-    }
-    else
-    {
-      destW = winW;
-      destH = winW * 3 / 4;
-      destX = 0;
-      destY = (winH - destH) / 2;
-    }
-  }
-
-  if (destW <= 0 || destH <= 0)
-    return false;
-
-  vx = (px - destX) * VIDEO_WIDTH / destW;
-  vy = (py - destY) * VIDEO_HEIGHT / destH;
-  return true;
+  return menuMapWindowToVirtual(px, py, winW, winH, vx, vy);
 }
 
 } // namespace
@@ -572,6 +1215,7 @@ bool mapWindowToVirtual(int px, int py, int winW, int winH, int &vx, int &vy)
 void LoadRom(void)
 {
   TouchControls_SetSuppressed(true);
+  Gamepad_ReleaseAll();
   static std::string lastSubDir;
 
   // Get executable path to resolve root directory
@@ -630,11 +1274,14 @@ void LoadRom(void)
     drawString(WindowSurface, font, 20, 118, "Check folder...");
     PresentScreen();
     bool keyPressed = false;
-      while (!keyPressed && !done) {
+    while (!keyPressed && !done) {
       SDL_Event ev;
       while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) done = true;
-        else if (ev.type == SDL_KEYDOWN || ev.type == SDL_FINGERDOWN || ev.type == SDL_MOUSEBUTTONDOWN) keyPressed = true;
+        else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_CONTROLLERDEVICEREMOVED ||
+                 ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED)
+          Gamepad_HandleEvent(ev);
+        else if (isUiDismissEvent(ev)) keyPressed = true;
       }
       SDL_Delay(16);
     }
@@ -647,7 +1294,7 @@ void LoadRom(void)
   bool inputDone = false;
   bool inputCancel = false;
   std::string selectedRomPath;
-  const int maxVisible = 10;
+  const int maxVisible = 9;
 
   auto navigateUp = [&]() {
     if (currentSubDir.empty())
@@ -707,6 +1354,71 @@ void LoadRom(void)
     }
   };
 
+  auto applyRomNav = [&](UiNavCmd cmd) {
+    int count = static_cast<int>(entries.size());
+    switch (cmd)
+    {
+    case UI_NAV_CONFIRM:
+    case UI_NAV_MENU:
+      activateEntry(selected);
+      break;
+    case UI_NAV_RIGHT:
+      if (selected >= 0 && selected < count &&
+          entries[selected].isDir && !entries[selected].isParent)
+      {
+        enterDirectory(entries[selected].name);
+      }
+      break;
+    case UI_NAV_LEFT:
+      navigateUp();
+      break;
+    case UI_NAV_BACK:
+      if (!currentSubDir.empty())
+        navigateUp();
+      else
+        inputCancel = true;
+      break;
+    case UI_NAV_UP:
+      if (selected > 0)
+      {
+        selected--;
+        if (selected < scrollOffset)
+          scrollOffset = selected;
+      }
+      break;
+    case UI_NAV_DOWN:
+      if (selected < count - 1)
+      {
+        selected++;
+        if (selected >= scrollOffset + maxVisible)
+          scrollOffset = selected - maxVisible + 1;
+      }
+      break;
+    case UI_NAV_PAGE_UP:
+      if (selected > 0)
+      {
+        selected -= maxVisible;
+        if (selected < 0)
+          selected = 0;
+        if (selected < scrollOffset)
+          scrollOffset = selected;
+      }
+      break;
+    case UI_NAV_PAGE_DOWN:
+      if (selected < count - 1)
+      {
+        selected += maxVisible;
+        if (selected >= count)
+          selected = count - 1;
+        if (selected >= scrollOffset + maxVisible)
+          scrollOffset = selected - maxVisible + 1;
+      }
+      break;
+    default:
+      break;
+    }
+  };
+
   bool touchActive = false;
   SDL_FingerID activeFinger = 0;
   int touchStartVy = 0;
@@ -716,11 +1428,13 @@ void LoadRom(void)
   int touchDownIdx = -1;
 
   const int rowHeight = 12;
-  const int textStartY = 70;
+  const int textStartY = 66;
   // Font glyphs in fontdata.h occupy cell rows 5..11 (7 px tall).
   // Starting the 11 px highlight at +3 px gives 2 px padding above and below the text.
   const int selOffsetY = 3;
   const int listTopY = textStartY + selOffsetY;
+
+  UiNavHelper nav;
 
   while (!inputDone && !inputCancel && !done)
   {
@@ -735,7 +1449,7 @@ void LoadRom(void)
                              ? "SELECT ROM:"
                              : ("ROM: /" + toUpperString(currentSubDir));
     header = fitTextToWidth(font, header, 276, !currentSubDir.empty());
-    drawString(WindowSurface, font, 20, 50, "%s", header.c_str());
+    drawString(WindowSurface, font, 20, 48, "%s", header.c_str());
 
     int entryCount = static_cast<int>(entries.size());
     for (int i = 0; i < maxVisible && (i + scrollOffset) < entryCount; i++) {
@@ -754,67 +1468,24 @@ void LoadRom(void)
       drawString(WindowSurface, font, 20, textStartY + i * rowHeight, "%s", displayName.c_str());
     }
 
+    const char *footer = "A:OPEN  B:BACK  L1/R1:PAGE";
+    int footerW = stringWidth(font, "%s", footer);
+    drawString(WindowSurface, font, (VIDEO_WIDTH - footerW) / 2, 180, "%s", footer);
+
     PresentScreen();
 
     SDL_Event ev;
-    while (SDL_PollEvent(&ev))
+    while (!inputDone && !inputCancel && !done && SDL_PollEvent(&ev))
     {
       if (ev.type == SDL_QUIT)
       {
         done = true;
         inputCancel = true;
       }
-      else if (ev.type == SDL_KEYDOWN)
+      else if (ev.type == SDL_APP_WILLENTERBACKGROUND)
       {
-        int count = static_cast<int>(entries.size());
-        switch (ev.key.keysym.sym)
-        {
-          case SDLK_RETURN:
-          case SDLK_KP_ENTER:
-            activateEntry(selected);
-            break;
-          case SDLK_RIGHT:
-            if (selected >= 0 && selected < count &&
-                entries[selected].isDir && !entries[selected].isParent)
-            {
-              enterDirectory(entries[selected].name);
-            }
-            break;
-          case SDLK_BACKSPACE:
-          case SDLK_LEFT:
-            navigateUp();
-            break;
-          case SDLK_ESCAPE:
-          case SDLK_AC_BACK:
-            inputCancel = true;
-            break;
-          case SDLK_UP:
-            if (selected > 0) {
-              selected--;
-              if (selected < scrollOffset) scrollOffset = selected;
-            }
-            break;
-          case SDLK_DOWN:
-            if (selected < count - 1) {
-              selected++;
-              if (selected >= scrollOffset + maxVisible) scrollOffset = selected - maxVisible + 1;
-            }
-            break;
-          case SDLK_PAGEUP:
-            if (selected > 0) {
-              selected -= maxVisible;
-              if (selected < 0) selected = 0;
-              if (selected < scrollOffset) scrollOffset = selected;
-            }
-            break;
-          case SDLK_PAGEDOWN:
-            if (selected < count - 1) {
-              selected += maxVisible;
-              if (selected >= count) selected = count - 1;
-              if (selected >= scrollOffset + maxVisible) scrollOffset = selected - maxVisible + 1;
-            }
-            break;
-        }
+        Gamepad_ReleaseAll();
+        SDL_PauseAudio(1);
       }
       else if (ev.type == SDL_FINGERDOWN)
       {
@@ -934,7 +1605,21 @@ void LoadRom(void)
         if (scrollOffset < 0) scrollOffset = 0;
         if (scrollOffset > maxScroll) scrollOffset = maxScroll;
       }
+      else
+      {
+        UiNavCmd cmd = nav.translate(ev);
+        if (cmd != UI_NAV_NONE)
+          applyRomNav(cmd);
+      }
     }
+
+    if (!inputDone && !inputCancel && !done)
+    {
+      UiNavCmd rep = nav.pollRepeat();
+      if (rep != UI_NAV_NONE)
+        applyRomNav(rep);
+    }
+
     SDL_Delay(16);
   }
 
@@ -956,7 +1641,7 @@ void LoadRom(void)
       SDL_FillRect(WindowSurface, &outerRect, SDL_MapRGB(WindowSurface->format, 255, 0, 0));
       SDL_FillRect(WindowSurface, &innerRect, SDL_MapRGB(WindowSurface->format, 63, 0, 0));
       drawString(WindowSurface, font, 20, 98, "LOAD ERROR!");
-      drawString(WindowSurface, font, 20, 118, "Press any key to return...");
+      drawString(WindowSurface, font, 20, 118, "Press any button to return...");
       PresentScreen();
       bool keyPressed = false;
       while (!keyPressed && !done)
@@ -965,7 +1650,10 @@ void LoadRom(void)
         while (SDL_PollEvent(&ev))
         {
           if (ev.type == SDL_QUIT) done = true;
-          else if (ev.type == SDL_KEYDOWN || ev.type == SDL_FINGERDOWN || ev.type == SDL_MOUSEBUTTONDOWN) keyPressed = true;
+          else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_CONTROLLERDEVICEREMOVED ||
+                   ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED)
+            Gamepad_HandleEvent(ev);
+          else if (isUiDismissEvent(ev)) keyPressed = true;
         }
         SDL_Delay(16);
       }

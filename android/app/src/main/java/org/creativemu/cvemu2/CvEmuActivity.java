@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
 
@@ -36,6 +37,7 @@ public class CvEmuActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         extractAssetsIfNeeded();
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void extractAssetsIfNeeded() {

@@ -6,7 +6,7 @@ C++17 / SDL2 emulator for the VTech CreatiVision / Dick Smith Wizzard (6502 CPU 
 
 - `src/`: Single source of truth for all emulator C++17 files and headers, built by Linux/Windows (`CMakeLists.txt`, `Makefile`, `Makefile.win`), Android (`android/app/jni/src/CMakeLists.txt`), and Web (`web/CMakeLists.txt`).
 - `bin/`: Runtime assets (`bios/`, `roms/`, `assets/`) and default desktop CMake executable output (`bin/CreatiVemu2`).
-- `android/`: Gradle / NDK Android app (`org.creativemu.cvemu2`).
+- `android/`: Gradle / NDK Android project with `mobile` (`org.creativemu.cvemu2`) and `tv` (`org.creativemu.cvemu2.tv`, Leanback Android TV) product flavors under `android/app/src/{main,mobile,tv}/`.
 - `web/`: Emscripten WebAssembly build config, frontend, screenshot generator, and `web/build.sh` (outputs self-contained bundle to `web/dist/`, git-ignored).
 - `icons/`: Windows icon asset referenced by `CreatiVemu_private.rc`.
 
@@ -14,7 +14,7 @@ C++17 / SDL2 emulator for the VTech CreatiVision / Dick Smith Wizzard (6502 CPU 
 
 - **Desktop CMake (Linux, recommended)**: `cmake -B build && cmake --build build` (or `cmake --preset linux-release && cmake --build --preset linux-release`). Outputs `bin/CreatiVemu2`.
 - **Desktop Make**: `make` outputs `bin/cvemu2`; Windows uses `CMakePresets.json` (`windows-vs2022` / `windows-release`) or `Makefile.win` (see [README.md](README.md)).
-- **Android**: `cd android && ./gradlew assembleDebug` (install via `adb install -r app/build/outputs/apk/debug/app-debug.apk`).
+- **Android**: `cd android && ./gradlew assembleMobileDebug` (phone/tablet, `org.creativemu.cvemu2`) and `./gradlew assembleTvRelease` (Android TV / Leanback, `org.creativemu.cvemu2.tv`, compiled with `-DCVEMU_ANDROID_TV=1`). Use JDK 17/21 (`JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64`) with Gradle 8.7. On Android, `SDL_HINT_TV_REMOTE_AS_JOYSTICK=0` and `SDL_HINT_ANDROID_TRAP_BACK_BUTTON=1` are set before `SDL_Init()` so TV remotes do not steal Player 1 from Bluetooth gamepads.
 - **Web (Emscripten)**: `./web/build.sh` (auto-sources `~/emsdk/emsdk_env.sh`; supports `--homebrew-only`). Outputs `web/dist/` with SHA-256 `?v=<hash>` cache-busting stamped into `web/dist/index.html`.
 - **Working directory requirement**: `BiosName` defaults to `"bios/Biosdsw.rom"` ([src/main.h](src/main.h)). Run desktop binaries from `bin/` (`cd bin && ./CreatiVemu2 roms/original/planetd.rom`) or pass an explicit BIOS path as the second argument.
 - **Headless smoke test**: There is no built-in test suite. Check modified translation units with `g++ -std=c++17 -Wall -Wextra -Isrc -fsyntax-only src/<file>` and run:
@@ -39,10 +39,13 @@ C++17 / SDL2 emulator for the VTech CreatiVision / Dick Smith Wizzard (6502 CPU 
   - `createCvMemory()` validates BIOS (`0x0800`) and ROM size before clearing `Memory`, so failed hot-loads preserve the running game.
 - **Input Subsystems** (all use active-low 8-way CreatiVision bitmasks: `D=0x02`, `DR=0x07`, `R=0x04`, `UR=0x4c`, `U=0x08`, `UL=0x38`, `L=0x20`, `DL=0x62`; `Fire 1=0x80`; `Fire 2=0x0c`):
   - **Keyboard** ([src/keyboard/keyboard.cpp](src/keyboard/keyboard.cpp)): tracks held arrow keys and buttons in `updateLeftJoyFromKeyboard()` so diagonals produce exact CreatiVision masks (instead of colliding with Fire 2 `0x0c` on `Up+Right`).
-  - **USB / Bluetooth Gamepad** ([src/joystick/joystick.cpp](src/joystick/joystick.cpp)): `SDL_GameController` with `SDL_Joystick` fallback for up to 2 controllers (`LeftJoy`, `RightJoy`), analog deadzone `8000`, hot-plug enabled.
-  - **Touch Controls** ([src/touch/touch_controls.cpp](src/touch/touch_controls.cpp)): 8-way touch joystick (`deadzone = max(2px, 5% radius)`), fire buttons, and toggleable L/R half-keyboards (enabled by default on Android).
-- **In-App Menu and ROM Browser** ([src/menu/menu.cpp](src/menu/menu.cpp)):
-  - `LoadRom()` scans `bin/roms/` with subfolder navigation (`Enter`/`Right` enter folder, `[..]`/`Backspace`/`Left` go up, `PageUp`/`PageDown` scroll) and remembers the last visited subfolder.
+  - **USB / Bluetooth Gamepad** ([src/joystick/joystick.cpp](src/joystick/joystick.cpp)): `SDL_GameController` with `SDL_Joystick` fallback for up to 2 controllers (`LeftJoy`, `RightJoy`, swappable via `Gamepad_SwapPorts()`), analog deadzone `8000`, hot-plug enabled with `SDL_Log` device diagnostics. Maps `A`/`R1` to Fire 1 (`0x80`), `B`/`X`/`L1` to Fire 2 (`0x0c`), `Y` to CreatiVision key `B` (`LeftKeys &= 0xF9`), `R2` to `SPACE` (`RightJoy &= 0xF3`), and emits `GamepadAction` callbacks for `Start` (Menu), `Back`/`L2` (Virtual Keypad), and `L1+R1+Back` (Soft Reset NMI). Call `Gamepad_ReleaseAll()` before entering modal menus.
+  - **Touch Controls** ([src/touch/touch_controls.cpp](src/touch/touch_controls.cpp)): 8-way touch joystick (`deadzone = max(2px, 5% radius)`), fire buttons, and toggleable L/R half-keyboards (enabled by default on Android mobile; permanently disabled when `CVEMU_ANDROID_TV` or `SDL_IsAndroidTV()` is active).
+- **In-App Menu, ROM Browser, and Virtual Keypad** ([src/menu/menu.cpp](src/menu/menu.cpp)):
+  - Unified `UiNavHelper` handles keyboard, Android TV remote (`SDLK_SELECT` = `DPAD_CENTER`, `SDLK_AC_BACK`, `SDLK_MENU`), `SDL_GameController` (D-Pad + analog stick with repeat + `L1`/`R1` paging), raw `SDL_Joystick`, and controller hot-plug forwarding across `LoadRom()`, `ShowMenu()`, and `ShowVirtualKeypad()`.
+  - `LoadRom()` scans `bin/roms/` with subfolder navigation (`Enter`/`A`/`Right` enter folder, `[..]`/`Backspace`/`Left`/`B` go up, `PageUp`/`PageDown`/`L1`/`R1` scroll) and remembers the last visited subfolder.
+  - `ShowMenu()` adapts its items to `IsAndroidTvMode()` (hiding touch-only entries on TV, exposing `VIRTUAL KEYPAD`, `SOFT RESET (NMI)`, `HARD RESET`, `PAD1: LEFT/RIGHT`, and `EXIT APP`).
+  - `ShowVirtualKeypad()` provides a 4x10 gamepad-navigable CreatiVision keyboard matrix that queues 6-frame (~120 ms) key pulses stepped by `Menu_StepVirtualKeyPulse()` at VBlank.
 - **Web / Emscripten Integration** ([src/main.cpp](src/main.cpp), `web/`):
   - Under `#ifdef __EMSCRIPTEN__`, uses `emscripten_set_main_loop` with a 50 Hz PAL accumulator (no `-sASYNCIFY`), starts with `audio_enabled = false`, exposes `cv_web_*` C bridge functions (`load_rom`, `reset`, `set_paused`, `is_paused`, `set_audio`, `set_volume`, `save_state`, `load_state`, `key`), and sets `SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT` to `#canvas`.
   - `SDL_CvPal` and `SDL_CvPalBw` in [src/main.h](src/main.h) use alpha `0xff` for correct RGBA8888 canvas blitting.
@@ -51,6 +54,7 @@ C++17 / SDL2 emulator for the VTech CreatiVision / Dick Smith Wizzard (6502 CPU 
 
 ## Conventions
 
-- Keep `#ifdef WINDOWS`, `#ifdef __ANDROID__`, `#ifdef __EMSCRIPTEN__`, and POSIX code paths in sync when modifying filesystem or platform code (notably [src/menu/menu.cpp](src/menu/menu.cpp), [src/main.cpp](src/main.cpp), and build files).
+- Keep `#ifdef WINDOWS`, `#ifdef __ANDROID__`, `#ifdef CVEMU_ANDROID_TV`, `#ifdef __EMSCRIPTEN__`, and POSIX code paths in sync when modifying filesystem or platform code (notably [src/menu/menu.cpp](src/menu/menu.cpp), [src/main.cpp](src/main.cpp), [src/touch/touch_controls.cpp](src/touch/touch_controls.cpp), and `android/app/src/{main,mobile,tv}/AndroidManifest.xml`).
+- **Android warm-process re-entrancy**: `SDLActivity` finishes the Activity without killing the process, so `libmain.so` stays loaded across launches. Keep session globals reset at the top of `main()` and every SDL/font/VDP resource freed and nulled in `FreeEmu()` ([src/main.cpp](src/main.cpp)).
 - When adding or removing a `.cpp` file in `src/`, update all 5 build files: `CMakeLists.txt`, `Makefile`, `Makefile.win`, `android/app/jni/src/CMakeLists.txt`, and `web/CMakeLists.txt`.
 - Existing comments and user-facing log strings mix Italian and English; preserve existing comments unrelated to your changes.

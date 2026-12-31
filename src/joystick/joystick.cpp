@@ -5,7 +5,6 @@
 //****************************************************************************************
 
 #include "joystick.h"
-#include "../cpu/cpu6502.h"
 
 #include <cmath>
 
@@ -13,6 +12,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+extern int LeftKeys;
 extern int LeftJoy;
 extern int RightJoy;
 
@@ -21,6 +21,13 @@ namespace
 
 constexpr int kMaxPads = 2;
 constexpr float kAnalogDeadzone = 8000.0f;
+constexpr int kTriggerThreshold = 16000;
+
+// Active-low bitmasks for quick keyboard shortcuts on gamepad:
+// Left keyboard 'B' -> LeftKeys &= 0xF9 (clear bits 0x06)
+// Right joy Fire 2 / SPACE -> RightJoy &= 0xF3 (clear bits 0x0C)
+constexpr int kLeftKeyBBits = 0x06;
+constexpr int kRightJoySpaceBits = 0x0c;
 
 // 8-direction CreatiVision joystick active-low bitmasks (bits 0..6).
 // Index 0 = Down (+90 deg), proceeding counterclockwise in 45-deg steps:
@@ -42,18 +49,21 @@ struct PadState
   bool dpadLeft = false;
   bool dpadRight = false;
   Uint8 hat = SDL_HAT_CENTERED;
-  bool btn1 = false;
+  bool btn1A = false;
+  bool btn1R1 = false;
   bool btn2B = false;
   bool btn2X = false;
-  int appliedBits = 0;
+  bool btn2L1 = false;
+  bool btnKeyB = false;
+  bool btnKeySpace = false;
+  bool l2Held = false;
 };
 
 PadState g_pads[kMaxPads];
-
-int *joyRegisterForSlot(int slot)
-{
-  return (slot == 0) ? &LeftJoy : &RightJoy;
-}
+bool g_portsSwapped = false;
+int g_appliedLeftJoy = 0;
+int g_appliedRightJoy = 0;
+int g_appliedLeftKeys = 0;
 
 int findSlotByInstanceId(SDL_JoystickID id)
 {
@@ -65,12 +75,8 @@ int findSlotByInstanceId(SDL_JoystickID id)
   return -1;
 }
 
-void applySlotToJoy(int slot)
+int computePadJoyBits(const PadState &p)
 {
-  if (slot < 0 || slot >= kMaxPads)
-    return;
-
-  PadState &p = g_pads[slot];
   int dirLowBits = 0;
 
   int dx = ((p.dpadRight || (p.hat & SDL_HAT_RIGHT)) ? 1 : 0) -
@@ -103,19 +109,76 @@ void applySlotToJoy(int slot)
     }
   }
 
-  int newBits = dirLowBits;
-  if (p.btn2B || p.btn2X)
-    newBits |= 0x0c;
-  if (p.btn1)
-    newBits |= 0x80;
+  int bits = dirLowBits;
+  if (p.btn2B || p.btn2X || p.btn2L1)
+    bits |= 0x0c;
+  if (p.btn1A || p.btn1R1)
+    bits |= 0x80;
+  return bits;
+}
 
-  if (p.appliedBits != newBits)
+void applyAllPads(void)
+{
+  int newLeftJoy = 0;
+  int newRightJoy = 0;
+  int newLeftKeys = 0;
+
+  for (int i = 0; i < kMaxPads; ++i)
   {
-    int *joyReg = joyRegisterForSlot(slot);
-    *joyReg |= p.appliedBits;
-    *joyReg &= ~newBits;
-    p.appliedBits = newBits;
+    const PadState &p = g_pads[i];
+    if (p.controller == nullptr && p.joystick == nullptr)
+      continue;
+
+    int joyBits = computePadJoyBits(p);
+    bool targetRight = (i == 0) ? g_portsSwapped : !g_portsSwapped;
+    if (targetRight)
+      newRightJoy |= joyBits;
+    else
+      newLeftJoy |= joyBits;
+
+    if (p.btnKeyB)
+      newLeftKeys |= kLeftKeyBBits;
+    if (p.btnKeySpace)
+      newRightJoy |= kRightJoySpaceBits;
   }
+
+  if (g_appliedLeftJoy != newLeftJoy)
+  {
+    LeftJoy |= g_appliedLeftJoy;
+    LeftJoy &= ~newLeftJoy;
+    g_appliedLeftJoy = newLeftJoy;
+  }
+  if (g_appliedRightJoy != newRightJoy)
+  {
+    RightJoy |= g_appliedRightJoy;
+    RightJoy &= ~newRightJoy;
+    g_appliedRightJoy = newRightJoy;
+  }
+  if (g_appliedLeftKeys != newLeftKeys)
+  {
+    LeftKeys |= g_appliedLeftKeys;
+    LeftKeys &= ~newLeftKeys;
+    g_appliedLeftKeys = newLeftKeys;
+  }
+}
+
+void clearPadInputs(PadState &p)
+{
+  p.axisX = 0;
+  p.axisY = 0;
+  p.dpadUp = false;
+  p.dpadDown = false;
+  p.dpadLeft = false;
+  p.dpadRight = false;
+  p.hat = SDL_HAT_CENTERED;
+  p.btn1A = false;
+  p.btn1R1 = false;
+  p.btn2B = false;
+  p.btn2X = false;
+  p.btn2L1 = false;
+  p.btnKeyB = false;
+  p.btnKeySpace = false;
+  p.l2Held = false;
 }
 
 void openDevice(int deviceIndex)
@@ -139,12 +202,15 @@ void openDevice(int deviceIndex)
   PadState &p = g_pads[freeSlot];
   p = PadState{};
 
-  if (SDL_IsGameController(deviceIndex))
+  bool isGC = (SDL_IsGameController(deviceIndex) == SDL_TRUE);
+  SDL_Joystick *js = nullptr;
+
+  if (isGC)
   {
     p.controller = SDL_GameControllerOpen(deviceIndex);
     if (p.controller)
     {
-      SDL_Joystick *js = SDL_GameControllerGetJoystick(p.controller);
+      js = SDL_GameControllerGetJoystick(p.controller);
       p.instanceId = js ? SDL_JoystickInstanceID(js) : -1;
     }
   }
@@ -152,7 +218,24 @@ void openDevice(int deviceIndex)
   {
     p.joystick = SDL_JoystickOpen(deviceIndex);
     if (p.joystick)
+    {
+      js = p.joystick;
       p.instanceId = SDL_JoystickInstanceID(p.joystick);
+    }
+  }
+
+  if (js)
+  {
+    char guidStr[64] = {0};
+    SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(js), guidStr, sizeof(guidStr));
+    SDL_Log("Gamepad slot %d opened: name='%s' guid=%s gc=%d axes=%d buttons=%d hats=%d",
+            freeSlot,
+            SDL_JoystickName(js) ? SDL_JoystickName(js) : "(null)",
+            guidStr,
+            isGC ? 1 : 0,
+            SDL_JoystickNumAxes(js),
+            SDL_JoystickNumButtons(js),
+            SDL_JoystickNumHats(js));
   }
 }
 
@@ -163,22 +246,22 @@ void closeDeviceById(SDL_JoystickID id)
     return;
 
   PadState &p = g_pads[slot];
-  if (p.appliedBits != 0)
-  {
-    int *joyReg = joyRegisterForSlot(slot);
-    *joyReg |= p.appliedBits;
-  }
   if (p.controller)
     SDL_GameControllerClose(p.controller);
   if (p.joystick)
     SDL_JoystickClose(p.joystick);
   p = PadState{};
+  applyAllPads();
+  SDL_Log("Gamepad slot %d closed (id=%d)", slot, static_cast<int>(id));
 }
 
 } // namespace
 
 void Gamepad_Init(void)
 {
+  g_appliedLeftJoy = 0;
+  g_appliedRightJoy = 0;
+  g_appliedLeftKeys = 0;
   SDL_GameControllerEventState(SDL_ENABLE);
   SDL_JoystickEventState(SDL_ENABLE);
 
@@ -191,21 +274,49 @@ void Gamepad_Shutdown(void)
 {
   for (int i = 0; i < kMaxPads; ++i)
   {
-    if (g_pads[i].appliedBits != 0)
-    {
-      int *joyReg = joyRegisterForSlot(i);
-      *joyReg |= g_pads[i].appliedBits;
-    }
     if (g_pads[i].controller)
       SDL_GameControllerClose(g_pads[i].controller);
     if (g_pads[i].joystick)
       SDL_JoystickClose(g_pads[i].joystick);
     g_pads[i] = PadState{};
   }
+  applyAllPads();
 }
 
-bool Gamepad_HandleEvent(const SDL_Event &ev)
+void Gamepad_ReleaseAll(void)
 {
+  for (int i = 0; i < kMaxPads; ++i)
+    clearPadInputs(g_pads[i]);
+  applyAllPads();
+}
+
+void Gamepad_SwapPorts(void)
+{
+  g_portsSwapped = !g_portsSwapped;
+  applyAllPads();
+}
+
+bool Gamepad_ArePortsSwapped(void)
+{
+  return g_portsSwapped;
+}
+
+int Gamepad_ConnectedCount(void)
+{
+  int n = 0;
+  for (int i = 0; i < kMaxPads; ++i)
+  {
+    if (g_pads[i].controller != nullptr || g_pads[i].joystick != nullptr)
+      ++n;
+  }
+  return n;
+}
+
+bool Gamepad_HandleEvent(const SDL_Event &ev, GamepadAction *outAction)
+{
+  if (outAction)
+    *outAction = GAMEPAD_ACTION_NONE;
+
   switch (ev.type)
   {
   case SDL_CONTROLLERDEVICEADDED:
@@ -221,13 +332,33 @@ bool Gamepad_HandleEvent(const SDL_Event &ev)
     int slot = findSlotByInstanceId(ev.caxis.which);
     if (slot < 0)
       return false;
-    if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
-      g_pads[slot].axisX = ev.caxis.value;
-    else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
-      g_pads[slot].axisY = ev.caxis.value;
-    else
+    PadState &p = g_pads[slot];
+    switch (ev.caxis.axis)
+    {
+    case SDL_CONTROLLER_AXIS_LEFTX:
+      p.axisX = ev.caxis.value;
+      break;
+    case SDL_CONTROLLER_AXIS_LEFTY:
+      p.axisY = ev.caxis.value;
+      break;
+    case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
+    {
+      bool pressed = (ev.caxis.value > kTriggerThreshold);
+      if (pressed && !p.l2Held)
+      {
+        if (outAction)
+          *outAction = GAMEPAD_ACTION_KEYPAD;
+      }
+      p.l2Held = pressed;
+      return true;
+    }
+    case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
+      p.btnKeySpace = (ev.caxis.value > kTriggerThreshold);
+      break;
+    default:
       return false;
-    applySlotToJoy(slot);
+    }
+    applyAllPads();
     return true;
   }
 
@@ -254,7 +385,10 @@ bool Gamepad_HandleEvent(const SDL_Event &ev)
       p.dpadRight = pressed;
       break;
     case SDL_CONTROLLER_BUTTON_A:
-      p.btn1 = pressed;
+      p.btn1A = pressed;
+      break;
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+      p.btn1R1 = pressed;
       break;
     case SDL_CONTROLLER_BUTTON_B:
       p.btn2B = pressed;
@@ -262,14 +396,24 @@ bool Gamepad_HandleEvent(const SDL_Event &ev)
     case SDL_CONTROLLER_BUTTON_X:
       p.btn2X = pressed;
       break;
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+      p.btn2L1 = pressed;
+      break;
+    case SDL_CONTROLLER_BUTTON_Y:
+      p.btnKeyB = pressed;
+      break;
+    case SDL_CONTROLLER_BUTTON_START:
+      if (pressed && outAction)
+        *outAction = GAMEPAD_ACTION_MENU;
+      return true;
     case SDL_CONTROLLER_BUTTON_BACK:
-      if (pressed)
-        nmi6502();
+      if (pressed && outAction)
+        *outAction = (p.btn2L1 && p.btn1R1) ? GAMEPAD_ACTION_SOFT_RESET : GAMEPAD_ACTION_KEYPAD;
       return true;
     default:
       return false;
     }
-    applySlotToJoy(slot);
+    applyAllPads();
     return true;
   }
 
@@ -292,7 +436,7 @@ bool Gamepad_HandleEvent(const SDL_Event &ev)
       g_pads[slot].axisY = ev.jaxis.value;
     else
       return false;
-    applySlotToJoy(slot);
+    applyAllPads();
     return true;
   }
 
@@ -304,7 +448,7 @@ bool Gamepad_HandleEvent(const SDL_Event &ev)
     if (ev.jhat.hat != 0)
       return false;
     g_pads[slot].hat = ev.jhat.value;
-    applySlotToJoy(slot);
+    applyAllPads();
     return true;
   }
 
@@ -316,15 +460,47 @@ bool Gamepad_HandleEvent(const SDL_Event &ev)
       return false;
     bool pressed = (ev.type == SDL_JOYBUTTONDOWN);
     PadState &p = g_pads[slot];
-    if (ev.jbutton.button == 0)
-      p.btn1 = pressed;
-    else if (ev.jbutton.button == 1)
+    switch (ev.jbutton.button)
+    {
+    case 0:
+      p.btn1A = pressed;
+      break;
+    case 1:
       p.btn2B = pressed;
-    else if (ev.jbutton.button == 2)
+      break;
+    case 2:
       p.btn2X = pressed;
-    else
+      break;
+    case 3:
+      p.btnKeyB = pressed;
+      break;
+    case 4:
+      p.btn2L1 = pressed;
+      break;
+    case 5:
+      p.btn1R1 = pressed;
+      break;
+    case 6:
+    case 8:
+      if (pressed && outAction)
+        *outAction = (p.btn2L1 && p.btn1R1) ? GAMEPAD_ACTION_SOFT_RESET : GAMEPAD_ACTION_KEYPAD;
+      return true;
+    case 7:
+    case 9:
+      if (pressed && outAction)
+        *outAction = GAMEPAD_ACTION_MENU;
+      return true;
+    case 15:
+      if (pressed && outAction)
+        *outAction = GAMEPAD_ACTION_KEYPAD;
+      return true;
+    case 16:
+      p.btnKeySpace = pressed;
+      break;
+    default:
       return false;
-    applySlotToJoy(slot);
+    }
+    applyAllPads();
     return true;
   }
 

@@ -32,6 +32,11 @@ extern SDL_Event event;
 
 
 void ShowMenu( void );
+void ShowAbout( void );
+void ShowVirtualKeypad( void );
+void Menu_StepVirtualKeyPulse( void );
+void Menu_Shutdown( void );
+bool IsAndroidTvMode( void );
 void PauseCv( void );
 void GrayVideo( void );
 void DrawMenu( int  );

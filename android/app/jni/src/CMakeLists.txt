@@ -33,6 +33,10 @@ set(CREATIVEMU_SOURCES
 # SDL_MAIN_HANDLED is NOT defined, which is the case here).
 add_library(main SHARED ${CREATIVEMU_SOURCES})
 
+if(DEFINED CVEMU_ANDROID_TV AND CVEMU_ANDROID_TV)
+    target_compile_definitions(main PRIVATE CVEMU_ANDROID_TV=1)
+endif()
+
 target_include_directories(main PRIVATE ${CREATIVEMU_ROOT}/src)
 
 find_library(ZLIB_LIB z)
